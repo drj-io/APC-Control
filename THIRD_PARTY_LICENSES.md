@@ -8,9 +8,12 @@ reproduced below as required.
 Source: <https://github.com/daragallagher/mpc_tools>
 
 Vendored files:
-- `controllers/apc-mini-mk2/apcMiniMk2.lua` (byte-for-byte unmodified — its bytes
-  must match the signed checksum)
-- `controllers/apc-mini-mk2/apcMiniMk2.ini` (the pre-signed descriptor)
+- `controllers/apc-mini-mk2/apcMiniMk2.lua` (vendored from `mpc_tools`, then **modified**
+  here — Clip-Stop default + a Drum/Note mode guard; see the repo README roadmap. MIT
+  permits modification. The file is re-signed from the user's own firmware, so its
+  `apcMiniMk2.ini` checksum matches the modified bytes.)
+- `controllers/apc-mini-mk2/apcMiniMk2.ini` (the signed descriptor, regenerated for the
+  modified script)
 - `controllers/apc-mini-mk2/device.ini` (derived: the `.ini` fields minus `checksum=`)
 - `tools/sign_scripts.py`
 

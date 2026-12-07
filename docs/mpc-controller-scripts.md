@@ -68,8 +68,18 @@ binary and the factory script:
 - `sceneProperties[row].State` — scene state (for the scene-button LEDs).
 
 Property reads are free; the script repaints a pad from a property listener rather
-than polling. **MIDI out** to the surface is via `midiOut.SendMIDINoteOn(...)` and
-`midiOut.SendMIDISysex(...)`.
+than polling.
+
+**MIDI in/out.** The script's `mappings.script` routes input to handlers:
+`AddNoteToScript(ch, note)` / `AddCCToScript(ch, cc)` send matching notes/CCs to
+`HandleMIDINoteOn` / `HandleMIDINoteOff` / `HandleMIDICC`. For SysEx there is no
+per-message mapping: `SetHandleSysex(true)` makes incoming SysEx go to
+`HandleMIDISysex(sysexChars)` (and be consumed; `false` lets it pass through).
+`sysexChars` is the inner bytes **without** the `F0`/`F7` framing. Output is
+`midiOut.SendMIDINoteOn(channel, note, velocity, portIndex)` and
+`midiOut.SendMIDISysex(bytes, portIndex)` — `bytes` likewise without `F0`/`F7`. The
+APC mini mk2 mode guard uses exactly this (see
+[`protocol-apc-mini-mk2.md`](protocol-apc-mini-mk2.md)).
 
 ## Performance budget
 

@@ -8,9 +8,11 @@ made on either side shows on both. It runs as a native MPC **device script** (Lu
 loaded by the MPC itself; no computer sits in the signal path.
 
 > **Status:** validated end-to-end on an **MPC XL, MPC OS 3.10.1.12 (Gen2)** on
-> 2026-12-07 with the stock, unmodified script — clip launch/stop, colour sync,
-> play/stop state, scene launch, faders→volume, and Shift+arrow banking all working.
-> See [`docs/testing.md`](docs/testing.md). Target also includes the **MPC Live III**
+> 2026-12-07 — clip launch/stop, colour sync, play/stop state, scene launch,
+> faders→volume, and Shift+arrow banking all working. Two local customisations are in
+> and tested too: the **bottom row defaults to Clip-Stop** and a **Drum/Note mode
+> guard** auto-returns the pads to the clip launcher. See
+> [`docs/testing.md`](docs/testing.md). Target also includes the **MPC Live III**
 > (same MPC OS; see roadmap).
 
 ## Quick start
@@ -58,11 +60,13 @@ THIRD_PARTY_LICENSES.md      MIT notices for vendored code
   stock pre-signed script. All device-specific risks retired.
 - **Phase 1 — adopt into this repo (done).** Vendored the MIT script + signer with
   attribution, added the Gen2 deploy tooling and the docs above.
-- **Phase 2 — customise (optional).** Only where you want different behaviour, e.g.
-  make the bottom track buttons default to *Clip Stop*, tune the colour lookup, add a
-  Drum/Note **mode guard** (auto-return to Session), or soften the selection
-  highlight that currently masks a selected clip's colour. Any `.lua` edit must be
-  re-signed with `tools/sign_scripts.py` using a firmware image **you** supply.
+- **Phase 2 — customise (done).** Edited `apcMiniMk2.lua` and re-signed from the
+  user's firmware: the **bottom track buttons default to Clip-Stop**, and a reactive
+  **Drum/Note mode guard** (built from captured SysEx — the APC announces mode changes
+  on the Control port) snaps the pads back to the clip launcher with no polling or
+  flashing. Possible further polish: tune the colour lookup, or soften the selection
+  highlight that masks a selected clip's colour. Any `.lua` edit must be re-signed with
+  `tools/sign_scripts.py` using a firmware image **you** supply.
 - **Phase 3 — deployment polish.** `tools/deploy.sh` + persistence/uninstall docs
   (done); extend as needed.
 - **Phase 4 — MPC Live III.** Same MPC OS and scripting API, so the `.lua` and

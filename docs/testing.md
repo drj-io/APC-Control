@@ -71,3 +71,19 @@ Apricot, and (for banking) 9 Drum tracks. All with the **stock, unmodified** scr
 Grid orientation confirmed: **top-of-APC = top-of-matrix, column 1 = leftmost
 track.** Conclusion: the architecture is fully validated on the XL; no code changes
 were required for the chosen scope.
+
+## Phase 2 customisations — validated on the XL, 2026-12-07
+
+Two edits to `apcMiniMk2.lua`, re-signed from the user's firmware and deployed:
+
+| Change | Test | Result |
+|---|---|---|
+| Bottom row defaults to **Clip-Stop** | Launch a clip; the column's bottom track button lights; a plain press of it stops the clip | ✅ lights + stops, no Shift |
+| **Drum/Note mode guard** | Press Shift+Drum and Shift+Note | ✅ pads snap straight back to the clip launcher; no stuck Drum/Note mode, no flashing |
+
+How the guard was derived: captured the APC's MIDI with
+`arecordmidi -p 20:0,20:1 /tmp/x.mid` while pressing Shift+Drum/Note, which showed the
+APC emits `F0 47 7F 4F 62 00 01 <mode> F7` on the Control port at each mode change
+(see [`protocol-apc-mini-mk2.md`](protocol-apc-mini-mk2.md)). The guard reacts to that
+rather than polling. The re-signed script loaded with `script file loaded` / `ready`
+and no `failed:` lines (so `SetHandleSysex` was accepted).

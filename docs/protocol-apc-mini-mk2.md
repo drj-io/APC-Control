@@ -65,17 +65,38 @@ Scene buttons are silkscreened Clip Stop/Solo/Mute/Rec Arm/Select/Drum/Note/Stop
 
 - **Faders 1–9: CC `0x30`–`0x38`** (fader 9 = master), absolute position (0–127).
 
-## Pad-mode SysEx (Drum/Note guard)
+## Pad-mode SysEx (Drum/Note guard) — confirmed by capture
 
-The APC can switch its pads between **Session** (clip launcher), **Note** and **Drum**
-modes. In Note/Drum the pads leave the clip grid and the Session LED feedback stops.
+The APC switches its pads between **Session** (clip launcher), **Note** and **Drum**
+modes (Shift + Scene 6/7 on the hardware). Pad-mode message, **confirmed** by an
+`arecordmidi` capture on 2026-12-07:
 
-- Set mode: `F0 47 7F 4F 62 00 01 <mode> F7`  (`<mode>` 0 Session, 1 Note, 2 Drum)
+```
+F0 47 7F 4F 62 00 01 <mode> F7     mode: 0 Session, 1 Note, 2 Drum
+```
 
-Shift + Scene 6/7 on the hardware triggers Note/Drum mode. A **mode guard** (Phase 2)
-can listen for a non-zero `<mode>` and send `F0 47 7F 4F 62 00 01 00 F7` to force
-Session back. That single outgoing SysEx contains none of the bytes the MPC's
-script-SysEx path treats specially, so it is safe to send from the script.
+Key finding: the APC **sends this message on the Control port whenever the mode
+changes** (not only accepts it). Observed exactly:
+
+```
+Shift+Drum  ->  F0 47 7F 4F 62 00 01 02 F7   (APC -> host)
+Shift+Note  ->  F0 47 7F 4F 62 00 01 01 F7
+back        ->  F0 47 7F 4F 62 00 01 00 F7
+```
+
+So a **reactive mode guard** is possible and is implemented: the script enables
+incoming SysEx with `mappings.script.SetHandleSysex(true)`, receives the message in
+`HandleMIDISysex(sysexChars)` (inner bytes, no F0/F7), and when `<mode> ≠ 0` sends
+`SendMIDISysex` of `47 7F 4F 62 00 01 00` to force Session back, then repaints. No
+polling, no flashing. Forcing mode 0 may echo a mode-0 message, which is ignored, so
+there is no loop. This mirrors the factory `mpkMiniMkIV.lua`, which handles the MPK's
+analogous "device independently changed mode" SysEx the same way.
+
+Pad notes **inside** Drum/Note mode (also captured), for reference:
+- **Drum mode:** pads send on the **Control port**, MIDI channel 10 (ch index 9),
+  notes 64, 65, 66, 67…
+- **Note mode:** pads send on the **Notes port** (`APC mini mk2 Notes`), channel 1
+  (ch index 0), a note-grid layout (48, 50, 52, 53, 55, 57, 59, 60…).
 
 ## Clip State → LED mapping
 

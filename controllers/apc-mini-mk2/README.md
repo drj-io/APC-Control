@@ -11,8 +11,10 @@ signal path at run time.
 
 > **Status:** verified end-to-end on an **MPC XL, MPC OS 3.10.1.12 (Gen2)** on
 > 2026-12-07 — colour sync, play/queue/stop state, clip launch/stop, scene launch,
-> faders→volume and Shift+arrow banking all working with the stock, unmodified
-> script. See [`../../docs/testing.md`](../../docs/testing.md).
+> faders→volume and Shift+arrow banking all working. Two local customisations are
+> also in and tested: the **bottom row defaults to Clip-Stop**, and a **Drum/Note
+> mode guard** snaps the pads back to the clip launcher automatically. See
+> [`../../docs/testing.md`](../../docs/testing.md).
 
 ## Requirements
 
@@ -62,7 +64,7 @@ top row of the on-screen matrix; left column of the APC = leftmost track.
 |---|---|---|
 | Pad | Select and launch that clip. On an empty slot: stop that track | Select the clip without launching it |
 | Scene buttons (right) | Launch that row (scene) | Buttons 1–5 (*clip stop / solo / mute / rec arm / select*): pick the **track-button mode**. Bottom button (*stop all clips*): stop all clips |
-| Track buttons (bottom) | Apply the current **track-button mode** to that track (default *select*) | Buttons 1–4 (*volume / pan / send / device*): pick the **fader mode**. Buttons 5–8 (▲ ▼ ◀ ▶): move the window |
+| Track buttons (bottom) | Apply the current **track-button mode** to that track (default here *Clip Stop*: stops that column's clips) | Buttons 1–4 (*volume / pan / send / device*): pick the **fader mode**. Buttons 5–8 (▲ ▼ ◀ ▶): move the window |
 | Faders 1–8 | The **fader mode**'s parameter for the track in that column (volume by default) | |
 | Master fader (9) | Master track volume (always) | |
 
@@ -76,8 +78,10 @@ Volume. The master fader always sets the master track's volume.
 ### Track-button modes
 
 **Shift + a scene button** (top to bottom: *Clip Stop / Solo / Mute / Rec Arm /
-Select*) chooses what a plain press of the 8 track buttons does. Default is
-**Select**. While Shift is held, the scene column shows the active mode lit.
+Select*) chooses what a plain press of the 8 track buttons does. Default here is
+**Clip Stop** (a plain press stops that track's clips; the button lights while its
+column has a playing/queued clip). The stock default was *Select*. While Shift is
+held, the scene column shows the active mode lit.
 
 | Mode | A track button… | Its light is on when |
 |---|---|---|
@@ -119,8 +123,10 @@ You can also stop a track by pressing an **empty pad** in its column.
 - **All pads red.** Script runs but the clip workflow isn't available — it needs the
   MPC 3 Pro Pack.
 - **Pads went dark and don't launch.** Shift + *Drum* or Shift + *Note* (scene
-  buttons 6/7) switch the APC into its own Drum/Note mode, which leaves the MPC's
-  matrix. Press the same combo again to return to the clip-launcher (Session) mode.
+  buttons 6/7) switch the APC into its own Drum/Note mode. This build's **mode guard**
+  catches that (the APC announces the mode change by SysEx) and snaps the pads back to
+  the clip launcher automatically, so you shouldn't get stuck. If you ever do, press
+  the same combo again to return to Session mode.
 
 ## Uninstall
 
@@ -132,5 +138,5 @@ then restart the MPC.
 ## Licence
 
 `apcMiniMk2.lua` and `apcMiniMk2.ini` are vendored from **Dara Gallagher's**
-`mpc_tools` (<https://github.com/daragallagher/mpc_tools>, MIT). See
-`../../THIRD_PARTY_LICENSES.md`.
+`mpc_tools` (<https://github.com/daragallagher/mpc_tools>, MIT) and then customised
+here (Clip-Stop default + Drum/Note mode guard). See `../../THIRD_PARTY_LICENSES.md`.

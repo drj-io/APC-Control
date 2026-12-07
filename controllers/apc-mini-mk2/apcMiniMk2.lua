@@ -114,6 +114,12 @@ end
 local sysexHeader = string.char(0x47, 0x7F, 0x4F);   -- Akai, device 7F, APC mini mk2
 local introductionSysex = sysexHeader .. string.char(0x60, 0x00, 0x04, 0x00, 0x00, 0x02, 0x00);
 
+-- Pad-mode sysex: 62 00 01 <mode> (0 Session, 1 Note, 2 Drum), inner bytes (no F0/F7). The APC
+-- SENDS this on the Control port when the user switches mode (Shift+Drum/Note) and also ACCEPTS it
+-- as a command. The mode guard (HandleMIDISysex) uses both to force Session mode back.
+local padModePrefix = sysexHeader .. string.char(0x62, 0x00, 0x01);
+local sessionModeSysex = padModePrefix .. string.char(0x00);
+
 local shiftHeld = false;
 local loaded = false;    -- from a completed OnLoad set-up until teardown: listeners, mappings, Show
 
@@ -126,9 +132,10 @@ local FADER_MODES = { [0] = "volume", [1] = "pan", [2] = "send", [3] = "device" 
 local FADER_MODE_COLUMN = { volume = 0, pan = 1, send = 2, device = 3 };
 
 -- Track-button mode (like Ableton's APC mini): Shift + a scene button chooses what the 8 bottom
--- buttons do to each track. Default "select" = the old behaviour (current track lit). The mode
--- persists; it is shown on the scene-button LEDs only while Shift is held.
-local trackMode = "select";   -- "select" | "clipStop" | "solo" | "mute" | "recArm"
+-- buttons do to each track. Default "clipStop" = a plain bottom-button press stops that track's
+-- clips (preferred default here; "select" is the stock default). The mode persists; it is shown
+-- on the scene-button LEDs only while Shift is held.
+local trackMode = "clipStop"; -- "select" | "clipStop" | "solo" | "mute" | "recArm"
 -- Scene row (Shift + scene) -> mode, matching the APC mini mk2 right-column silkscreen,
 -- top to bottom: Clip Stop, Solo, Mute, Rec Arm, Select. Row 7 stays Stop All Clips.
 local SCENE_MODE = { [0] = "clipStop", [1] = "solo", [2] = "mute", [3] = "recArm", [4] = "select" };
@@ -598,6 +605,19 @@ function apcMiniMk2.HandleMIDICC(channel, cc, value)
   end
 end
 
+-- Mode guard. The APC announces its own pad-mode changes as sysex 47 7F 4F 62 00 01 <mode> (no
+-- F0/F7) on the Control port. Shift+Drum (mode 2) and Shift+Note (mode 1) take the pads out of the
+-- clip launcher; snap straight back to Session (mode 0) and repaint. Forcing mode 0 may echo a
+-- mode-0 sysex, which is ignored here, so there is no loop. Needs SetHandleSysex(true) (OnLoad).
+function apcMiniMk2.HandleMIDISysex(sysexChars)
+  if #sysexChars == #sessionModeSysex and sysexChars:sub(1, #padModePrefix) == padModePrefix then
+    if sysexChars:byte(#sysexChars) ~= 0 then
+      apcMiniMk2.midiOut.SendMIDISysex(sessionModeSysex, controlPortIndex);
+      if loaded then repaintAll(); end
+    end
+  end
+end
+
 -- One-shot, shortly after load: the first messages after a USB MIDI port opens can be lost, so
 -- introduce and repaint again once the port has settled.
 local settleDelayMs = 1000;  -- also how long the start-up flash stays visible
@@ -620,6 +640,7 @@ local function teardown()
   clearListeners();
   clearMixerListeners();
   routeSurface(false);
+  try("SetHandleSysex off", function() apcMiniMk2.mappings.script.SetHandleSysex(false); end);
   try("clipMatrixAperture.Hide", function() aperture().Hide(); end);
 end
 
@@ -655,6 +676,7 @@ function apcMiniMk2.OnLoad()
   try("clipMatrixAperture.Show", function() a.Show(); end);
 
   routeSurface(true);
+  try("SetHandleSysex", function() apcMiniMk2.mappings.script.SetHandleSysex(true); end);
 
   registerListeners();
   registerMixerListeners();
