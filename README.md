@@ -21,7 +21,7 @@ is plugged in. Nothing on the MPC is patched or replaced.
 | | Status |
 |---|---|
 | **MPC XL**, MPC OS 3.10.1.12 | ✅ Tested end-to-end |
-| **MPC Live III**, MPC OS 3.10.1.12 | 🟡 Installs cleanly; hands-on test in progress |
+| **MPC Live III**, MPC OS 3.10.1.12 | 🟡 Should work, but untested |
 | Other Gen2 MPCs (One+, Key 37/61, …) | ❔ Untested — probably works on 3.10.1.12; please report |
 | Other MPC OS versions | ❔ Untested — the MPC may refuse to load the script (see [Signing](#editing-the-script-and-signing)) |
 | Installer on **macOS** | ✅ Tested |
