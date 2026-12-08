@@ -6,29 +6,13 @@ results from the first on-device validation.
 ## Setup
 
 1. Plug the APC into the MPC's USB-A host port.
-2. Deploy and load the script (see
-   [`../controllers/apc-mini-mk2/README.md`](../controllers/apc-mini-mk2/README.md)):
-   `tools/deploy.sh`, then **save your project** and restart the MPC app.
-3. Confirm it loaded: `ssh root@mpc-xl.local 'journalctl -u acvs | grep apcMiniMk2'`
-   → `script file loaded` / `ready`, no Lua errors.
+2. **Save your project**, then install and load the script:
+   `./install.sh --restart <mpc-address>` (see the [main README](../README.md#install)).
+3. Confirm it loaded — the installer prints the log lines, or:
+   `ssh root@<mpc-address> 'journalctl -u acvs | grep apcMiniMk2'` →
+   `script file loaded` / `ready`, no Lua errors.
 4. Have a **scratch** project (never your live work) with a few clips in different
    tracks, each given a distinct clip colour (Clip → long-press → Settings → Color).
-
-## Driving / observing the MPC remotely
-
-The `akai-mpc` skill's `mpcctl` can screenshot and operate the MPC over SSH, which is
-handy for watching the MPC side while you press the APC:
-
-```
-MPC=~/.claude/skills/akai-mpc/scripts/mpcctl
-$MPC status                 # add-in loaded? (lost on MPC reboot; "activate" restarts the app)
-$MPC press MATRIX           # open the Clip Matrix
-$MPC shot                   # screenshot the current screen
-```
-
-`mpcctl activate --yes` and anything that changes the project/transport restart or
-alter the MPC — **ask/confirm and save first**. The APC bridge itself does **not**
-need the add-in; it only helps you observe.
 
 ## Two-way checklist
 
@@ -87,3 +71,39 @@ APC emits `F0 47 7F 4F 62 00 01 <mode> F7` on the Control port at each mode chan
 (see [`protocol-apc-mini-mk2.md`](protocol-apc-mini-mk2.md)). The guard reacts to that
 rather than polling. The re-signed script loaded with `script file loaded` / `ready`
 and no `failed:` lines (so `SetHandleSysex` was accepted).
+
+> The snap-back guard was **superseded** the same day: once Drum/Note could be made
+> useful, the same mode SysEx was repurposed to drive real drum and note modes (below)
+> instead of bouncing out of them.
+
+## Pad modes & faders — validated on the XL, 2026-12-07
+
+Further edits to `apcMiniMk2.lua` (re-signed each time), driven by live testing:
+
+| Change | Test | Result |
+|---|---|---|
+| **Drum mode** (Shift+Drum) | Select a kit, Shift+Drum, play the bottom-left 4×4 | ✅ pads play the kit and light in its pad colours; follows the selected track/bank; Shift+Drum again returns to clips |
+| **Native Note mode** (Shift+Note) | Shift+Note, play an instrument track | ✅ APC shows its scale grid and plays the track — **after** two fixes (below) |
+| Note mode first launched clips | — | ✅ fixed: tighten the `.ini` match to `APC mini mk2 Control`, and unmap the pad notes in note mode so they fall through to the track |
+| **Device** faders (Shift+track 4) | Move faders onto plugin Q-Links | ✅ smooth and responsive via `AddAbsoluteCCToQLink` (was laggy with the Touch+Twist nudge) |
+| **Volume** taper | Sweep a volume fader | ✅ gradual across the travel after squaring the position (was on/off — linear gain vs the MPC's square fader law) |
+| **Faders off by default** | Faders at rest; Shift+mode to enable; Shift+active-mode to disable | ✅ no accidental volume bumps; Send steps 1→2→3→4→off; master live only while a mode is on |
+
+Routing confirmed in **Preferences → MIDI/Sync**: `APC mini mk2 Notes` input has
+**TRACK** enabled (and GLOBAL/CONTROL off), so native Note mode plays the current track.
+
+## Installers — 2026-12-07
+
+| Installer | Platform | Result |
+|---|---|---|
+| `install.sh` | macOS → MPC Live III (3.10.1.12) | ✅ install (hash verified), `--uninstall`, uninstall when absent, reinstall, unreachable-host error |
+| `install.sh` | Linux | ❔ untested |
+| `install.bat` / `install.ps1` | Windows 10/11 | ❔ untested |
+
+## MPC Live III — in progress
+
+Same MPC OS build as the XL (**3.10.1.12**, release) and the same `/nvme/MPC Documents`
+layout, so the same signed `.ini` + `.lua` apply unchanged. Installed with
+`install.sh`; the hands-on run of the two-way checklist above (with the APC plugged
+into the Live III, confirming its ALSA port names match `APC mini mk2 Control`) is
+still to do.

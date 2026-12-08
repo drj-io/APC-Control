@@ -1,0 +1,10 @@
+# The MPC loads apcMiniMk2.lua only if its bytes match the checksum in apcMiniMk2.ini,
+# so git must never rewrite line endings in the controller files (e.g. on a Windows
+# clone with core.autocrlf=true). Keep them byte-exact everywhere.
+controllers/** -text
+
+# Scripts: shell scripts need LF to run; Windows batch files need CRLF.
+*.sh  text eol=lf
+*.py  text eol=lf
+*.ps1 text eol=lf
+*.bat text eol=crlf

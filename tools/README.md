@@ -1,28 +1,13 @@
 # tools
 
-## deploy.sh
-
-Copy the signed controller script to a standalone MPC over SSH.
-
-```
-tools/deploy.sh [host]        # host defaults to mpc-xl.local
-```
-
-It creates `/nvme/MPC Documents/Devices/APC mini mk2/` on the MPC, copies
-`controllers/apc-mini-mk2/apcMiniMk2.ini` and `apcMiniMk2.lua` there, and verifies
-the `.lua` hash. It does **not** restart the MPC (that discards unsaved work):
-save your project, then restart the MPC app yourself so it loads the script.
-
-The MPC needs its "Developer" SSH on (Menu → Preferences → Enhancements → enable
-Enhancements + Developer, then hold **SHIFT + MENU** → Developer; login is `root`,
-no password). Turn it off again when you're done — it is root access to anyone on
-your network who knows the MPC's address.
+Installing doesn't need anything here: use `install.sh` / `install.bat` in the
+project root (see the [main README](../README.md#install)).
 
 ## sign_scripts.py
 
-You only need this if you **edit** `apcMiniMk2.lua`. The committed `apcMiniMk2.ini`
-is already signed for the stock, unmodified script, so plain deployment needs no
-signing.
+You only need this if you **edit** `apcMiniMk2.lua` (or a future MPC OS changes the
+checksum seed). The committed `apcMiniMk2.ini` is already signed for the committed
+`.lua` on MPC OS 3.10.1.12, so plain installation needs no signing.
 
 The MPC loads a device script only if its `.ini` carries a `checksum=` that matches
 the `.lua`. The checksum is `sha256(<lua bytes> + <seed>)`, where the 36-byte seed
@@ -54,7 +39,10 @@ python3 tools/sign_scripts.py --img MPC-3.10.1-Gen2-update.img controllers/apc-m
 ```
 
 This writes `controllers/apc-mini-mk2/apcMiniMk2.ini` (the template plus
-`checksum=`) beside the `.lua`. Then run `tools/deploy.sh` to push it.
+`checksum=`) beside the `.lua`. Then run `./install.sh` to push it.
+
+Keep the firmware image outside the repo (or rely on `.gitignore`, which ignores
+`*.img`): it's Akai's copyrighted software and must never be committed or shared.
 
 ### Credit
 

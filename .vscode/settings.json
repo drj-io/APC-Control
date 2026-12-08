@@ -5,7 +5,7 @@
   // Darker violet/lime shades are used for code text so it stays readable on grey.
 
   // Light base theme so anything not overridden below also gets dark text.
-  "workbench.colorTheme": "Default Light Modern",
+  "workbench.colorTheme": "Light Modern",
 
   "workbench.colorCustomizations": {
     // Base

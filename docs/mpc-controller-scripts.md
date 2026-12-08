@@ -78,7 +78,32 @@ per-message mapping: `SetHandleSysex(true)` makes incoming SysEx go to
 `sysexChars` is the inner bytes **without** the `F0`/`F7` framing. Output is
 `midiOut.SendMIDINoteOn(channel, note, velocity, portIndex)` and
 `midiOut.SendMIDISysex(bytes, portIndex)` — `bytes` likewise without `F0`/`F7`. The
-APC mini mk2 mode guard uses exactly this (see
+APC mini mk2 pad-mode handling uses exactly this (see
+[`protocol-apc-mini-mk2.md`](protocol-apc-mini-mk2.md)).
+
+A note maps to **one** target — the script, an MPC pad, or a Q-Link — never several,
+so switching a control's job means removing the old mapping and adding the new one.
+And a note the script does **not** map falls through to the MPC's normal input routing
+(e.g. to the current track), which is how note mode plays the instrument.
+
+**Playing the MPC's pads (drum mode).** `mappings.pads.AddNoteToMpcPad(ch, note,
+padIndex)` routes an incoming note to MPC pad `padIndex` (0–15 = the current pad bank),
+so hitting it is like hitting that pad on the MPC — it plays the current program (a kit,
+or a melodic program in Pad Perform). `RemoveNoteToMpcPad(ch, note)` undoes it. The pad
+colours are read from `mpc.controlSurface.pads[i].Colour` (listenable). There is **no**
+`IsPressed` property on those pad objects in 3.10.1.12 (indexing it returns nil), so a
+script can't flash a pad on hit. (There is also
+`AddNoteToMpcPadQuadrant` for an 8×8 of all four banks, not yet used here.)
+
+**Faders → Q-Links (device mode).**
+`mappings.controlSurface.qlinks.AddAbsoluteCCToQLink(ch, cc, qlinkIndex)` maps a CC
+directly to a Q-Link, setting it to the normalised CC value (smooth);
+`RemoveAbsoluteCCToQLink(ch, cc)` undoes it. (`AddInfiniteCCToQLink` is the relative /
+endless-encoder variant the factory MPK uses for its knobs.)
+
+**Track volume** is a **linear gain** written to `track.Volume.value` (0..1); the
+read-only `track.VolumeDB` documents the MPC's "square with boost" fader law, so the
+script squares the fader position for a natural feel (see
 [`protocol-apc-mini-mk2.md`](protocol-apc-mini-mk2.md)).
 
 ## Performance budget

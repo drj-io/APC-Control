@@ -9,8 +9,9 @@ Source: <https://github.com/daragallagher/mpc_tools>
 
 Vendored files:
 - `controllers/apc-mini-mk2/apcMiniMk2.lua` (vendored from `mpc_tools`, then **modified**
-  here — Clip-Stop default + a Drum/Note mode guard; see the repo README roadmap. MIT
-  permits modification. The file is re-signed from the user's own firmware, so its
+  here — Clip-Stop default, a script drum mode, native note-mode routing, direct-mapped
+  Device faders, a volume taper, and faders off by default; see the repo README roadmap.
+  MIT permits modification. The file is re-signed from the user's own firmware, so its
   `apcMiniMk2.ini` checksum matches the modified bytes.)
 - `controllers/apc-mini-mk2/apcMiniMk2.ini` (the signed descriptor, regenerated for the
   modified script)

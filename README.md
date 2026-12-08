@@ -1,82 +1,167 @@
 # APC-Control
 
-Two-way control of the **Akai MPC** clip matrix from an **Akai APC mini mk2**.
+Use an **Akai APC mini mk2** as a hands-on controller for the **clip matrix** on a
+standalone **Akai MPC** — no computer needed once it's installed.
 
-The APC's 8×8 pads launch clips and scenes, its faders set track volumes, and its
-LEDs mirror the MPC's clip colours and play/queue/record states live — so a change
-made on either side shows on both. It runs as a native MPC **device script** (Lua)
-loaded by the MPC itself; no computer sits in the signal path.
+- The 8×8 pads launch and stop clips; their LEDs show each clip's **colour** and
+  whether it's **playing, queued or recording**. Changes made on the MPC show up on
+  the APC, and the other way round.
+- Scene buttons launch rows; track buttons stop, solo, mute, arm or select tracks;
+  Shift + arrows move the 8×8 window around a bigger matrix.
+- The pads can switch to a **drum** layer (plays the MPC's current pad bank, including
+  Pad Perform scales and chords) or the APC's own **note** layer (scales on the APC).
+- The faders (off by default, so you can't bump anything by accident) control track
+  **volume, pan, sends** or the plugin's **Q-Links**.
 
-> **Status:** validated end-to-end on an **MPC XL, MPC OS 3.10.1.12 (Gen2)** on
-> 2026-12-07 — clip launch/stop, colour sync, play/stop state, scene launch,
-> faders→volume, and Shift+arrow banking all working. Two local customisations are in
-> and tested too: the **bottom row defaults to Clip-Stop** and a **Drum/Note mode
-> guard** auto-returns the pads to the clip launcher. See
-> [`docs/testing.md`](docs/testing.md). Target also includes the **MPC Live III**
-> (same MPC OS; see roadmap).
+It runs as a **device script**, a small Lua program the MPC itself loads when the APC
+is plugged in. Nothing on the MPC is patched or replaced.
 
-## Quick start
+## Compatibility
 
-1. On the MPC: enable **Developer** SSH (Preferences → Enhancements, then
-   SHIFT+MENU → Developer). Login is `root`, no password; use a trusted network and
-   turn it off when done.
-2. Deploy: `tools/deploy.sh mpc-xl.local`
-3. **Save your project**, restart the MPC app, then plug in the APC.
+| | Status |
+|---|---|
+| **MPC XL**, MPC OS 3.10.1.12 | ✅ Tested end-to-end |
+| **MPC Live III**, MPC OS 3.10.1.12 | 🟡 Installs cleanly; hands-on test in progress |
+| Other Gen2 MPCs (One+, Key 37/61, …) | ❔ Untested — probably works on 3.10.1.12; please report |
+| Other MPC OS versions | ❔ Untested — the MPC may refuse to load the script (see [Signing](#editing-the-script-and-signing)) |
+| Installer on **macOS** | ✅ Tested |
+| Installer on **Linux** | ❔ Untested |
+| Installer on **Windows** | ❔ Untested |
 
-Full details: [`controllers/apc-mini-mk2/README.md`](controllers/apc-mini-mk2/README.md).
+Needs the MPC's **clip workflow** (the Clip Matrix). If the APC lights every clip red,
+your MPC doesn't have it enabled.
+
+## Install
+
+### 1. Turn on SSH access on the MPC
+
+On the MPC: **Menu → Preferences → Enhancements**, enable Enhancements and
+Developer, then hold **SHIFT + MENU** and turn on **Developer**. This lets your
+computer copy files to the MPC (user `root`, no password).
+
+> ⚠️ While it's on, anyone on your network can get full access to the MPC. Only use
+> it on a network you trust, and turn it off again when you're done.
+
+You'll need the MPC's network address: usually **`mpc-xl.local`** or
+**`mpc-live-iii.local`**, otherwise its IP address (shown in the MPC's network /
+Wi-Fi settings). The computer and MPC must be on the same network.
+
+### 2. Get this project
+
+Download it (**Code → Download ZIP** on GitHub, then unzip) or `git clone` it.
+
+### 3. Run the installer
+
+| Computer | Run | |
+|---|---|---|
+| **macOS** | In Terminal, in the project folder: `./install.sh` | tested |
+| **Linux** | In a terminal, in the project folder: `./install.sh` | untested |
+| **Windows 10/11** | Double-click **`install.bat`** | untested |
+
+The installer asks for the MPC's address (or pass it: `./install.sh mpc-xl.local`),
+checks the MPC's model and OS version, copies two files to
+`/nvme/MPC Documents/Devices/APC mini mk2/` on the MPC, and verifies the copy.
+
+The first time you connect, SSH asks whether to trust the MPC (`Are you sure you want
+to continue connecting?`): type `yes`.
+
+### 4. Restart the MPC software and plug in the APC
+
+The MPC loads device scripts when its software starts. **Save your project first**,
+then either let the installer restart the MPC software (it asks), or power-cycle the
+MPC. Plug the APC into the MPC's USB-A port: all pads flash white, then show the clip
+matrix.
+
+The script stays installed through reboots and only needs reinstalling if you change
+it.
+
+### Uninstall
+
+`./install.sh --uninstall` (Windows: `install.bat -Uninstall`), then restart the MPC.
+
+### Installing by hand
+
+Any SFTP client (Cyberduck, FileZilla, WinSCP…) works too. Connect to the MPC as
+`root` with no password, create the folder `/nvme/MPC Documents/Devices/APC mini mk2/`
+and copy `controllers/apc-mini-mk2/apcMiniMk2.ini` and `apcMiniMk2.lua` into it. Use
+**binary** transfer mode, since a client that converts line endings breaks the script.
+
+## Using it
+
+The full guide (every button, the pad, fader and track-button modes, what the
+lights mean, and troubleshooting) is in
+[`controllers/apc-mini-mk2/README.md`](controllers/apc-mini-mk2/README.md).
+
+Quick reference:
+
+| Control | Does | With Shift |
+|---|---|---|
+| Pads | Launch a clip (empty slot: stop that track) | Select a clip without launching |
+| Scene buttons | Launch a row | Choose the track-button mode; **Drum** / **Note** pad layers; stop all |
+| Track buttons | Stop that track's clips (default mode) | Fader mode (Volume / Pan / Send / Device); arrows move the window |
+| Faders | Off until you pick a fader mode | |
 
 ## How it works
 
-MPC OS 3.10.1 scans `/nvme/MPC Documents/Devices/<folder>/` for `.ini` + `.lua`
-script pairs and runs them inside the MPC app. The script listens to the MPC's
-`clipMatrixAperture` properties (clip colour/state/selection, scene state) to paint
-the APC's LEDs, and calls `TriggerClip` / `TriggerRow` / `StopClipsOnTrack` / volume
-when you press pads, scene buttons, track buttons, or move faders. The MPC loads a
-script only if its `.ini` checksum matches the `.lua`; the committed `.ini` is already
-signed for the stock script. See [`docs/`](docs/).
+MPC OS 3.10.1 has a built-in **Lua controller-script layer**: it scans
+`MPC Documents/Devices/<folder>/` for `.ini` + `.lua` pairs and runs them inside the
+MPC app. This script listens to the MPC's clip-matrix properties (clip colour, state,
+selection, scene state) to light the APC, and calls the MPC's own actions (launch
+clip/row, stop track, volume…) when you press things. The MPC only loads a script
+whose `.ini` carries a matching checksum. The `.ini` in this repo is already signed
+for MPC OS 3.10.1.12, so installing needs no signing.
+
+More detail: [`docs/`](docs/).
+
+## Editing the script and signing
+
+The MPC loads `apcMiniMk2.lua` only if `apcMiniMk2.ini`'s `checksum=` matches it, so
+**any** edit to the `.lua` (even a comment) needs re-signing. A future MPC OS update
+could also change what the checksum is computed with. Either way,
+[`tools/sign_scripts.py`](tools/README.md) re-signs it using an MPC firmware image
+**you** supply. Firmware images are never included in or committed to this repo.
+Editing `.ini` fields such as port names needs no re-signing.
 
 ## Repository layout
 
 ```
+install.sh / install.bat / install.ps1   installers (macOS+Linux / Windows)
 controllers/apc-mini-mk2/
-  apcMiniMk2.lua   the controller script (vendored, do not edit - checksummed)
-  apcMiniMk2.ini   signed descriptor to deploy (ports + script + checksum)
-  device.ini       unsigned template; only needed to re-sign after editing the .lua
-  README.md        device usage: install, controls, lights, troubleshooting
+  apcMiniMk2.lua   the controller script
+  apcMiniMk2.ini   its signed descriptor (ports + script + checksum)
+  device.ini       unsigned template, used only when re-signing
+  README.md        user guide: controls, modes, lights, troubleshooting
 tools/
-  deploy.sh        scp the signed pair to the MPC (/nvme path); does NOT restart
   sign_scripts.py  re-sign after editing the .lua (needs your own firmware image)
-  README.md
 docs/
-  protocol-apc-mini-mk2.md   APC byte-level MIDI reference
-  mpc-controller-scripts.md  MPC Lua API, paths, persistence, performance budget
-  testing.md                 two-way test checklist + on-device results
-THIRD_PARTY_LICENSES.md      MIT notices for vendored code
+  protocol-apc-mini-mk2.md   APC mini mk2 MIDI reference
+  mpc-controller-scripts.md  the MPC's Lua controller API, as far as it's known
+  testing.md                 test checklist and on-device results
 ```
 
-## Roadmap
+## Ideas and known gaps
 
-- **Phase 0 — de-risk (done).** Proved the whole pipeline on the MPC XL with the
-  stock pre-signed script. All device-specific risks retired.
-- **Phase 1 — adopt into this repo (done).** Vendored the MIT script + signer with
-  attribution, added the Gen2 deploy tooling and the docs above.
-- **Phase 2 — customise (done).** Edited `apcMiniMk2.lua` and re-signed from the
-  user's firmware: the **bottom track buttons default to Clip-Stop**, and a reactive
-  **Drum/Note mode guard** (built from captured SysEx — the APC announces mode changes
-  on the Control port) snaps the pads back to the clip launcher with no polling or
-  flashing. Possible further polish: tune the colour lookup, or soften the selection
-  highlight that masks a selected clip's colour. Any `.lua` edit must be re-signed with
-  `tools/sign_scripts.py` using a firmware image **you** supply.
-- **Phase 3 — deployment polish.** `tools/deploy.sh` + persistence/uninstall docs
-  (done); extend as needed.
-- **Phase 4 — MPC Live III.** Same MPC OS and scripting API, so the `.lua` and
-  signing carry over; confirm the APC's ALSA port names and the `/nvme` path on the
-  Live III and adjust the `.ini` match strings if they differ.
+- Drum mode covers the MPC's current 16-pad bank; it could span all 64 pads (four
+  banks) via `AddNoteToMpcPadQuadrant`.
+- Clip colours use the APC's nearest palette colour; the lookup could be tuned.
+- The APC's own Note mode has its own scale settings (hold Shift + Note); it can't
+  follow the MPC's Pad Perform scale, because the MPC doesn't expose that to scripts.
+
+Tried it on another MPC model, OS version, or on Linux/Windows? Please open an issue
+with what happened, so the compatibility table can be updated.
+
+## Disclaimer
+
+This is an independent community project, **not affiliated with or endorsed by Akai
+Professional or inMusic**. "Akai", "MPC" and "APC" are their trademarks. It uses
+the controller-script feature built into MPC OS and changes nothing on the MPC beyond
+adding one folder of files. Turning on Developer SSH and installing
+third-party scripts is **at your own risk**; the software comes with no warranty (see
+[`LICENSE`](LICENSE)).
 
 ## Credits & licence
 
-The controller script and the signing tool are vendored from **Dara Gallagher's**
-[`mpc_tools`](https://github.com/daragallagher/mpc_tools) (MIT); the signer's seed
-method is from **Eurikon**'s open-mpc plugin manager (MIT). See
-[`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). The tooling, docs, and
-integration work in this repo are their authors'.
+MIT — see [`LICENSE`](LICENSE). The controller script and signing tool started from
+**Dara Gallagher's** [`mpc_tools`](https://github.com/daragallagher/mpc_tools) (MIT)
+and were then extended here; the signer's seed method is from **Eurikon**'s open-mpc
+plugin manager (MIT). See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).

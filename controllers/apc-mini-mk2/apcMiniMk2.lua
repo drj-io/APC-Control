@@ -13,8 +13,9 @@
 --   track buttons 1-8 notes 100-107, under columns 1-8                -> select that track; the
 --                     current track's button is lit
 --   shift             note 122
---     shift + track 1-4 (Volume/Pan/Send/Device)                      -> fader mode (send again
---                                                                        cycles Send 1-4)
+--     shift + track 1-4 (Volume/Pan/Send/Device)                      -> fader mode; the active
+--                                                                        one again = faders off
+--                                                                        (Send steps 1-4 then off)
 --     shift + track 5-8 (the arrows)                                  -> move the window by 1
 --     shift + scene 1-5 (Clip Stop/Solo/Mute/Rec Arm/Select)          -> track-button mode: the 8
 --                                                                        bottom buttons then do
@@ -25,8 +26,9 @@
 --     shift + scene 8 (stop all clips)                                -> stop all clips
 --     shift + pad                                                     -> select clip, no launch
 --   faders 0-7       CC 48-55                                         -> the fader mode's parameter
---                    for the track in that column (volume/pan/send/device); default volume
---   master fader 9   CC 56                                            -> master track volume (always)
+--                    for the track in that column (volume/pan/send/device); OFF by default
+--   master fader 9   CC 56                                            -> master track volume (while
+--                                                                        any fader mode is on)
 -----------------------------------------------------------------------------------------------
 
 local deviceName = "apcMiniMk2"; -- must match the file name; the MPC exposes the table apcMiniMk2
@@ -115,18 +117,20 @@ local sysexHeader = string.char(0x47, 0x7F, 0x4F);   -- Akai, device 7F, APC min
 local introductionSysex = sysexHeader .. string.char(0x60, 0x00, 0x04, 0x00, 0x00, 0x02, 0x00);
 
 -- Pad-mode sysex: 62 00 01 <mode> (0 Session, 1 Note, 2 Drum), inner bytes (no F0/F7). The APC
--- SENDS this on the Control port when the user switches mode (Shift+Drum/Note) and also ACCEPTS it
--- as a command. The mode guard (HandleMIDISysex) uses both to force Session mode back.
+-- SENDS this on the Control port when the user switches mode (Shift+Drum/Note). HandleMIDISysex
+-- watches for the return to Session (mode 0) so the clip grid can be repainted cleanly.
 local padModePrefix = sysexHeader .. string.char(0x62, 0x00, 0x01);
 local sessionModeSysex = padModePrefix .. string.char(0x00);
 
 local shiftHeld = false;
 local loaded = false;    -- from a completed OnLoad set-up until teardown: listeners, mappings, Show
 
--- Fader mode (like Ableton's Volume/Pan/Send/Device): Shift + track buttons 1-4 choose what
--- the 8 faders control. Shift+Send again cycles Send 1->2->3->4. The mode persists; it is shown
--- on the track-button LEDs only while Shift is held (so the normal view keeps current-track).
-local faderMode = "volume";   -- "volume" | "pan" | "send" | "device"
+-- Fader mode (like Ableton's Volume/Pan/Send/Device): Shift + track buttons 1-4 choose what the 8
+-- faders control. Faders start OFF so a stray bump can't change anything; Shift + a mode turns that
+-- mode on, and Shift + the active mode again turns the faders back off. Shift+Send steps
+-- Send 1->2->3->4->off. The master fader is live only while a mode is on. The mode is shown on the
+-- track-button LEDs only while Shift is held (so the normal view keeps current-track).
+local faderMode = "off";      -- "off" | "volume" | "pan" | "send" | "device"
 local sendIndex = 1;          -- which send (1-4) in send mode
 local FADER_MODES = { [0] = "volume", [1] = "pan", [2] = "send", [3] = "device" };
 local FADER_MODE_COLUMN = { volume = 0, pan = 1, send = 2, device = 3 };
@@ -139,6 +143,20 @@ local trackMode = "clipStop"; -- "select" | "clipStop" | "solo" | "mute" | "recA
 -- Scene row (Shift + scene) -> mode, matching the APC mini mk2 right-column silkscreen,
 -- top to bottom: Clip Stop, Solo, Mute, Rec Arm, Select. Row 7 stays Stop All Clips.
 local SCENE_MODE = { [0] = "clipStop", [1] = "solo", [2] = "mute", [3] = "recArm", [4] = "select" };
+
+-- Pad mode: the 8x8 grid is either the clip launcher ("clip", default) or a drum player ("drum").
+-- Shift + the APC's "Drum" button toggles drum mode (see HandleMIDISysex). In drum mode the
+-- bottom-left 4x4 pads play the MPC's current 16-pad bank (via AddNoteToMpcPad) and light up in the
+-- kit's pad colours; the other pads are dark. Side buttons and faders keep their meaning. You
+-- switch the A/B/C/D bank on the MPC and the 4x4 follows it.
+local padMode = "clip";       -- "clip" | "drum" | "note"
+local DRUM_PADS = 16;         -- the MPC's current pad bank (a 4x4 quadrant)
+local DRUM_CHANNEL = 0;       -- the APC's session-mode pads send on MIDI channel 1 (index 0)
+-- MPC pad i (0..15): row = i//4 counting from the bottom, col = i%4 -> the APC's bottom-left 4x4.
+local function drumPadNote(i) return (i % 4) + (i // 4) * cols; end
+local drumNoteSet = {};
+for i = 0, DRUM_PADS - 1 do drumNoteSet[drumPadNote(i)] = true; end
+local DRUM_KEY = deviceName .. "/drum";
 
 local ledCache = {};     -- note -> last LED command sent (a string key); only changes are sent
 
@@ -257,6 +275,19 @@ local function updatePad(col, row)
   sendLed(padNote(col, row), channel, velocity);
 end
 
+-- Drum mode: paint pad i (0..15) from the MPC pad's colour. (There's no hit flash: MPC OS
+-- 3.10.1 exposes no listenable press state on mpc.controlSurface.pads[i].)
+local function updateDrumPad(i)
+  local note = drumPadNote(i);
+  local ok, argb = try("pad.Colour", function() return mpc.controlSurface.pads[i].Colour.value; end);
+  local rgb = ok and ((argb or 0) & 0xFFFFFF) or 0;
+  if rgb == 0 then
+    sendLed(note, L.solid, P.black);      -- no sample / no colour -> dark
+  else
+    sendLed(note, L.solid, mpcColourVelocity[rgb] or nearestPaletteVelocity(rgb));
+  end
+end
+
 -- The window column of the MPC's current track, or nil when the current track is outside the
 -- window or isn't a normal track. currentTrack.Index counts normal tracks first, then master
 -- tracks (as the stock MPK script reads it); normal track i is clip-matrix column i.
@@ -333,10 +364,23 @@ local function updateSceneButtons()
   for row = 0, rows - 1 do updateSceneButton(row); end
 end
 
-local function refreshAll()
-  for col = 0, cols - 1 do
-    for row = 0, rows - 1 do updatePad(col, row); end
+-- Paint the pad grid for the current pad mode: the clip window, or the drum pads (rest dark).
+local function refreshPads()
+  if padMode == "note" then return; end   -- the APC self-lights its Note-mode scale; leave it
+  if padMode == "drum" then
+    for note = 0, cols * rows - 1 do
+      if not drumNoteSet[note] then sendLed(note, L.solid, P.black); end
+    end
+    for i = 0, DRUM_PADS - 1 do updateDrumPad(i); end
+  else
+    for col = 0, cols - 1 do
+      for row = 0, rows - 1 do updatePad(col, row); end
+    end
   end
+end
+
+local function refreshAll()
+  refreshPads();
   updateTrackButtons();
   for row = 0, rows - 1 do updateSceneButton(row); end
 end
@@ -399,7 +443,7 @@ local function registerListeners()
     for row = 0, rows - 1 do
       local c = clip(col, row);
       local function changed()
-        updatePad(col, row);
+        if padMode == "clip" then updatePad(col, row); end
         if not shiftHeld and trackMode == "clipStop" then updateTrackButtons(); end
       end
       c.State:listen(changed, deviceName);
@@ -450,52 +494,53 @@ local function trackForFader(fader)
   return mpc.tracks.normalTracks[global];
 end
 
--- Device mode: a fader drives the current track's Q-Link (plugin parameter) in that slot.
--- UNVERIFIED on 3.10.1: SetPosition is known to only move the on-screen knob, so this drives the
--- Q-Link with Touch()+Twist(target-current), the way the community scripts do; may need tuning.
-local function setQlinkFader(fader, value)
-  local cs = mpc.controlSurface;
-  local ql = cs and cs.qlinks;
-  if not ql then return; end
-  local q = ql[fader];
-  if not q then return; end
-  try("qlink touch", function() if q.Touch then q.Touch(); end end);
-  if type(q.Twist) == "function" then
-    for _ = 1, 2 do
-      local pos = 0;
-      pcall(function() pos = q.GetPosition() or 0; end);
-      local delta = value - pos;
-      if delta == 0 then break; end
-      if delta > 127 then delta = 127; elseif delta < -127 then delta = -127; end
-      try("qlink twist", function() q.Twist(delta); end);
+-- MPC track Volume is a LINEAR gain in 0..1, but its on-screen faders use a 'square' law (the
+-- read-only VolumeDB property documents this), so a linear write feels on/off - the whole top of
+-- the travel sits within a few dB of unity. Square the fader position to get the normal feel.
+local function faderGain(value) local p = value / 127; return p * p; end
+
+-- Device fader mode maps the 8 fader CCs straight to the current track's Q-Links (plugin params):
+-- the MPC sets each Q-Link to the fader's value directly (smooth), instead of nudging the on-screen
+-- knob. Entering Device mode swaps the fader CCs off the script and onto the Q-Links; leaving swaps
+-- them back. A CC maps to the script OR a Q-Link, never both, so each side removes the other.
+local function applyFaderRouting(toQlink)
+  local q = apcMiniMk2.mappings.controlSurface and apcMiniMk2.mappings.controlSurface.qlinks;
+  if not q then return; end    -- no Q-Link mapping API: leave the faders on the script
+  local script = apcMiniMk2.mappings.script;
+  for fader = 0, cols - 1 do
+    local cc = faderCCBase + fader;
+    if toQlink then
+      try("RemoveCCToScript(dev)", function() script.RemoveCCToScript(0, cc); end);
+      try("AddAbsoluteCCToQLink", function() q.AddAbsoluteCCToQLink(0, cc, fader); end);
+    else
+      try("RemoveAbsoluteCCToQLink", function() q.RemoveAbsoluteCCToQLink(0, cc); end);
+      try("AddCCToScript(dev)", function() script.AddCCToScript(0, cc); end);
     end
-  elseif type(q.SetValue) == "function" then
-    try("qlink setvalue", function() q.SetValue(value); end);
   end
 end
 
 -- The fader's position sets the chosen parameter of the track in that column (fader mode).
 local function handleFader(fader, value)
+  if faderMode == "off" or faderMode == "device" then return; end  -- off: inert; device: on Q-Links
   local track = trackForFader(fader);
   if not track then return; end
-  local v = value / 127;
   if faderMode == "volume" then
-    track.Volume.value = v;
+    track.Volume.value = faderGain(value);        -- square taper (see faderGain)
   elseif faderMode == "pan" then
-    try("fader pan", function() track.Pan.value = v; end);
+    try("fader pan", function() track.Pan.value = value / 127; end);
   elseif faderMode == "send" then
-    try("fader send", function() track["Send" .. sendIndex].value = v; end);
-  elseif faderMode == "device" then
-    setQlinkFader(fader, value);
+    try("fader send", function() track["Send" .. sendIndex].value = value / 127; end);
   end
+  -- "device" faders are mapped straight to Q-Links (applyFaderRouting), so they never reach here.
 end
 
 -- The 9th fader always drives the master track's volume, like Ableton's master fader (independent
 -- of the fader mode). masterTracks[0] is the main master, the same object shape as a normal track.
 local function handleMasterFader(value)
+  if faderMode == "off" then return; end   -- master is live only while a fader mode is on
   try("master volume", function()
     local mt = mpc.tracks.masterTracks and mpc.tracks.masterTracks[0];
-    if mt and mt.Volume then mt.Volume.value = value / 127; end
+    if mt and mt.Volume then mt.Volume.value = faderGain(value); end
   end);
 end
 
@@ -512,6 +557,7 @@ local function page(dir)
 end
 
 local function handlePad(note)
+  if padMode ~= "clip" then return; end   -- drum pads are inert; note-mode pad notes are unmapped
   local col, row = padPosition(note);
   local a = aperture();
   a.SelectClip(col, row);         -- always, as the stock MPK script does, so edit views follow
@@ -523,11 +569,20 @@ end
 local function setFaderMode(idx)
   local mode = FADER_MODES[idx];
   if not mode then return; end
-  if mode == "send" and faderMode == "send" then
-    sendIndex = sendIndex % 4 + 1;
+  local wasDevice = (faderMode == "device");
+  if mode == "send" then
+    -- Send steps 1->2->3->4->off; coming from any other state it starts at Send 1.
+    if faderMode == "send" then
+      if sendIndex >= 4 then faderMode = "off"; else sendIndex = sendIndex + 1; end
+    else
+      faderMode, sendIndex = "send", 1;
+    end
   else
-    faderMode = mode;
+    -- Volume/Pan/Device toggle: selecting the active mode again turns the faders off.
+    faderMode = (faderMode == mode) and "off" or mode;
   end
+  if faderMode == "device" and not wasDevice then applyFaderRouting(true);
+  elseif wasDevice and faderMode ~= "device" then applyFaderRouting(false); end
   log("fader mode: " .. faderMode .. (faderMode == "send" and (" " .. sendIndex) or ""));
   updateTrackButtons();
 end
@@ -578,6 +633,84 @@ local function handleSceneButton(row)
 end
 
 -----------------------------------------------------------------------------------------------
+-- Drum mode: the pads play the MPC's current pad bank
+-----------------------------------------------------------------------------------------------
+
+-- Listen to each of the 16 MPC pads' colour so the drum pads track the loaded kit. Registered on
+-- entering drum mode, cleared on leaving.
+local function registerDrumListeners()
+  for i = 0, DRUM_PADS - 1 do
+    try("pad.Colour:listen", function()
+      mpc.controlSurface.pads[i].Colour:listen(function()
+        if padMode == "drum" then updateDrumPad(i); end
+      end, DRUM_KEY);
+    end);
+  end
+end
+
+local function clearDrumListeners()
+  for i = 0, DRUM_PADS - 1 do
+    try("pad.Colour:stopListening", function() mpc.controlSurface.pads[i].Colour:stopListening(DRUM_KEY); end);
+  end
+end
+
+-- Route the 16 drum pads to the MPC's current pad bank (play the kit), or back to the script (clip
+-- launcher). A note maps to the script OR to a pad, never both, so each side removes the other.
+local function enterDrumMode()
+  local m = apcMiniMk2.mappings;
+  for i = 0, DRUM_PADS - 1 do
+    local note = drumPadNote(i);
+    try("RemoveNoteToScript(drum)", function() m.script.RemoveNoteToScript(DRUM_CHANNEL, note); end);
+    try("AddNoteToMpcPad", function() m.pads.AddNoteToMpcPad(DRUM_CHANNEL, note, i); end);
+  end
+  padMode = "drum";
+  registerDrumListeners();
+  log("pad mode: drum");
+end
+
+local function exitDrumMode()
+  clearDrumListeners();
+  local m = apcMiniMk2.mappings;
+  for i = 0, DRUM_PADS - 1 do
+    local note = drumPadNote(i);
+    try("RemoveNoteToMpcPad", function() m.pads.RemoveNoteToMpcPad(DRUM_CHANNEL, note); end);
+    try("AddNoteToScript(drum)", function() m.script.AddNoteToScript(DRUM_CHANNEL, note); end);
+  end
+  padMode = "clip";
+  log("pad mode: clip");
+end
+
+-- Native Note mode: the APC plays a scale layout and self-lights it, sending melodic notes on its
+-- "Notes" port. The MPC claims BOTH APC ports for this script (the .ini port match can't stop that),
+-- so those notes hit our clip-launch mapping (they fall in the 0-63 pad range) and would launch
+-- clips. To let them PLAY the current track instead, unmap all 64 pad notes while in Note mode:
+-- an unmapped note is not consumed, so it falls through to the MPC's normal routing (Notes port ->
+-- TRACK -> the track's instrument), the same way the factory MPK's keybed notes reach the track.
+-- Re-map them on the way back to Session. The side buttons/faders stay mapped and keep working.
+local function enterNoteMode()
+  local m = apcMiniMk2.mappings;
+  for note = 0, cols * rows - 1 do
+    try("RemoveNoteToScript(note)", function() m.script.RemoveNoteToScript(0, note); end);
+  end
+  padMode = "note";
+  log("pad mode: note (native)");
+end
+
+local function exitNoteMode()
+  local m = apcMiniMk2.mappings;
+  for note = 0, cols * rows - 1 do
+    try("AddNoteToScript(note)", function() m.script.AddNoteToScript(0, note); end);
+  end
+  padMode = "clip";
+  log("pad mode: clip");
+end
+
+local function leavePadMode()   -- back to the plain clip launcher from drum or note mode
+  if padMode == "drum" then exitDrumMode();
+  elseif padMode == "note" then exitNoteMode(); end
+end
+
+-----------------------------------------------------------------------------------------------
 -- MPC entry points
 -----------------------------------------------------------------------------------------------
 
@@ -590,8 +723,8 @@ function apcMiniMk2.HandleMIDINoteOn(channel, note, velocity)
   end
 end
 
--- Shift + drum/note on the APC changes its mode, and going back to Session mode leaves the pads
--- dark; this is the only sign of it the script gets.
+-- Shift + Drum/Note make the APC emit a pad-mode sysex (see HandleMIDISysex) that drives the
+-- drum-mode toggle; the note-off here just ends the Shift layer.
 function apcMiniMk2.HandleMIDINoteOff(channel, note, velocity)
   if note == shiftNote then
     shiftHeld = false;
@@ -605,15 +738,33 @@ function apcMiniMk2.HandleMIDICC(channel, cc, value)
   end
 end
 
--- Mode guard. The APC announces its own pad-mode changes as sysex 47 7F 4F 62 00 01 <mode> (no
--- F0/F7) on the Control port. Shift+Drum (mode 2) and Shift+Note (mode 1) take the pads out of the
--- clip launcher; snap straight back to Session (mode 0) and repaint. Forcing mode 0 may echo a
--- mode-0 sysex, which is ignored here, so there is no loop. Needs SetHandleSysex(true) (OnLoad).
+-- Pad-mode handler. The APC announces its own pad-mode changes as sysex 47 7F 4F 62 00 01 <mode>
+-- (no F0/F7, mode 1 Note / 2 Drum) on the Control port when the user presses Shift+Note/Drum.
+--   Drum (2): the APC's native Drum mode is useless (dark pads, fixed notes), so we snap it back to
+--             Session to keep LED control and toggle OUR drum pad mode instead.
+--   Note (1): the APC's native Note mode is good on its own (it self-lights a scale grid and plays
+--             melodic notes on the "Notes" port, routed to the current MPC track), so we let it
+--             stick; we only make sure our drum mode is off, and leave the APC's scale LEDs alone.
+--   Session (0): the user left Note/Drum (or our own forced-Session echo) -> repaint the clip grid.
+-- Needs SetHandleSysex(true) (OnLoad).
 function apcMiniMk2.HandleMIDISysex(sysexChars)
+  if not loaded then return; end
   if #sysexChars == #sessionModeSysex and sysexChars:sub(1, #padModePrefix) == padModePrefix then
-    if sysexChars:byte(#sysexChars) ~= 0 then
+    local mode = sysexChars:byte(#sysexChars);
+    if mode == 2 then
+      -- Shift+Drum: snap the APC back to Session (keep LED control) and toggle OUR drum pad mode.
       apcMiniMk2.midiOut.SendMIDISysex(sessionModeSysex, controlPortIndex);
-      if loaded then repaintAll(); end
+      if padMode == "drum" then exitDrumMode(); else leavePadMode(); enterDrumMode(); end
+      repaintAll();
+    elseif mode == 1 then
+      -- Shift+Note: let the APC run its own Note mode; unmap the pads so the notes play the track.
+      leavePadMode();
+      enterNoteMode();
+    else
+      -- mode 0 = Session. Meaningful only when the user left the APC's native Note mode; while in
+      -- drum mode a mode-0 is just our own forced-Session echo, so keep drum mode untouched.
+      if padMode == "note" then exitNoteMode(); repaintAll();
+      elseif padMode == "clip" then repaintAll(); end
     end
   end
 end
@@ -639,6 +790,8 @@ local function teardown()
   loaded = false;
   clearListeners();
   clearMixerListeners();
+  leavePadMode();   -- restore the pads' script mappings (drum or native-note) before unrouting
+  if faderMode == "device" then applyFaderRouting(false); end   -- faders back on the script
   routeSurface(false);
   try("SetHandleSysex off", function() apcMiniMk2.mappings.script.SetHandleSysex(false); end);
   try("clipMatrixAperture.Hide", function() aperture().Hide(); end);
