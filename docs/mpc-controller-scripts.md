@@ -42,6 +42,47 @@ checksum=<sha256(lua bytes + firmware seed)>
   fields (port names etc.) needs no re-sign; editing the `.lua` does. See
   [`../tools/README.md`](../tools/README.md).
 
+## The Lua environment
+
+Probed on the MPC XL, MPC OS 3.10.1.12, on 2026-12-09 by logging from a signed test
+copy of the script:
+
+- **Lua 5.4.**
+- **No `io` and no `os`**: both are `nil`, so a script can't open or write files with
+  them. Also absent: `coroutine`, `utf8`.
+- **Present:** `string`, `table`, `math`, `debug`, `package`, `require`, `load`,
+  **`loadfile`**, `dofile`, `pcall`/`xpcall`, `print` (goes to the journal), plus the
+  MPC's own `JSON`, `GetScript`, `console` and the `property_*` / `signal_*`
+  constructors.
+- `debug.getinfo(1, "S").source` is the path the MPC loaded the script from, e.g.
+  `@/nvme/MPC Documents/Devices/APC mini mk2/apcMiniMk2.lua`, so a script can find its
+  own folder.
+- The device table (`apcMiniMk2`) holds the script's own entry points plus
+  `clipMatrixAperture`, `mappings`, `midiOut`, `timer`, `Help` and `ResetControls`.
+- Other files in the device folder are ignored by the MPC's scan; they don't stop the
+  script loading.
+- **`OnLoad` runs every time the device is plugged in**, not only at MPC start:
+  unplugging and replugging the APC logged `ready` again each time. The `.lua` itself
+  is only read when the MPC software starts.
+
+### Settings without re-signing
+
+Because the checksum covers every byte of the `.lua`, an install-time choice can't be
+written into the script. The only way a script can read a file is `loadfile`, so the
+APC script keeps its settings in a **`settings.txt` beside the script, read as Lua**:
+
+```
+faderTakeover = pickup
+```
+
+`loadSettings` in the script loads it with `loadfile(path, "t", env)`: text only, and
+in an environment table of its own, so the file can't reach `mpc`, the device table or
+the script's state. The environment's `__index` returns the name it is asked for, which
+makes a bare word stand for itself, so values need no quotes (`"pickup"` works too).
+A missing file, a file that isn't valid Lua, or an unknown value leaves the default,
+and the reason is logged. The script reads it when the file is loaded and again in
+`OnLoad`, so an edited `settings.txt` applies on the next replug of the APC.
+
 ## The clip-matrix API (what the script talks to)
 
 The MPC app exposes a `clipMatrixAperture` object — an 8×8-ish movable window onto the

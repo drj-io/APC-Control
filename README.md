@@ -11,7 +11,8 @@ standalone **Akai MPC** — no computer needed once it's installed.
 - The pads can switch to a **drum** layer (plays the MPC's current pad bank, including
   Pad Perform scales and chords) or the APC's own **note** layer (scales on the APC).
 - The faders (off by default, so you can't bump anything by accident) control track
-  **volume, pan, sends** or the plugin's **Q-Links**.
+  **volume, pan, sends** or the plugin's **Q-Links**. You choose how a fader takes
+  over a value it isn't sitting on: **pickup**, **scaled** or **jump**.
 
 It runs as a **device script**, a small Lua program the MPC itself loads when the APC
 is plugged in. Nothing on the MPC is patched or replaced.
@@ -62,6 +63,21 @@ The installer asks for the MPC's address (or pass it: `./install.sh mpc-xl.local
 checks the MPC's model and OS version, copies two files to
 `/nvme/MPC Documents/Devices/APC mini mk2/` on the MPC, and verifies the copy.
 
+It also asks which **fader takeover** you want: what a fader does while it isn't
+where the MPC's value is, for example just after you switch fader mode.
+
+| Takeover | What moving the fader does |
+|---|---|
+| **pickup** (default) | Nothing, until the fader passes the MPC's value; from then on the value follows. No jump. |
+| **scaled** | Moves the value straight away, from where it is, catching up with the fader gradually. No jump. |
+| **jump** | Snaps the value to the fader's position. |
+
+To skip the question, pass the answer: `./install.sh --takeover scaled mpc-xl.local`
+(Windows: `install.bat -Takeover scaled`). Run the installer again to change it; it
+offers your current choice as the default, and the change applies when you unplug and
+replug the APC (no MPC restart needed for that). More in the
+[user guide](controllers/apc-mini-mk2/README.md#fader-takeover).
+
 The first time you connect, SSH asks whether to trust the MPC (`Are you sure you want
 to continue connecting?`): type `yes`.
 
@@ -86,6 +102,9 @@ Any SFTP client (Cyberduck, FileZilla, WinSCP…) works too. Connect to the MPC 
 and copy `controllers/apc-mini-mk2/apcMiniMk2.ini` and `apcMiniMk2.lua` into it. Use
 **binary** transfer mode, since a client that converts line endings breaks the script.
 
+For a fader takeover other than pickup, also put a text file named `settings.txt` in
+that folder, holding the one line `faderTakeover = scaled` (or `jump`).
+
 ## Using it
 
 The full guide (every button, the pad, fader and track-button modes, what the
@@ -109,7 +128,9 @@ MPC app. This script listens to the MPC's clip-matrix properties (clip colour, s
 selection, scene state) to light the APC, and calls the MPC's own actions (launch
 clip/row, stop track, volume…) when you press things. The MPC only loads a script
 whose `.ini` carries a matching checksum. The `.ini` in this repo is already signed
-for MPC OS 3.10.1.12, so installing needs no signing.
+for MPC OS 3.10.1.12, so installing needs no signing. Your one install-time choice,
+the fader takeover, is kept in a `settings.txt` beside the script, which the script
+reads when it loads.
 
 More detail: [`docs/`](docs/).
 
@@ -120,7 +141,8 @@ The MPC loads `apcMiniMk2.lua` only if `apcMiniMk2.ini`'s `checksum=` matches it
 could also change what the checksum is computed with. Either way,
 [`tools/sign_scripts.py`](tools/README.md) re-signs it using an MPC firmware image
 **you** supply. Firmware images are never included in or committed to this repo.
-Editing `.ini` fields such as port names needs no re-signing.
+Editing `.ini` fields such as port names needs no re-signing, and neither does
+changing the fader takeover: that lives in `settings.txt` on the MPC, not in the `.lua`.
 
 ## Repository layout
 

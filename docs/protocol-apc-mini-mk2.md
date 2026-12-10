@@ -83,6 +83,12 @@ Scene buttons are silkscreened Clip Stop/Solo/Mute/Rec Arm/Select/Drum/Note/Stop
   documents this). Writing the fader position linearly therefore feels on/off — the
   whole top of the travel sits within a few dB of unity. The script squares the
   position (`gain = p²`) so the fader feels like the on-screen one.
+- **Takeover.** A fader only ever sends its absolute position, and only while it
+  moves, so the script learns where a fader is the first time it moves. It remembers
+  each fader's last position and compares it with the MPC value the fader controls,
+  read back as a fader position (for volume, `sqrt(gain)`). That gives the three
+  takeover behaviours (pickup / scaled / jump) described in the
+  [user guide](../controllers/apc-mini-mk2/README.md#fader-takeover).
 - **Device mode** doesn't process fader CCs in the script. It maps each fader CC
   straight to a Q-Link with `mappings.controlSurface.qlinks.AddAbsoluteCCToQLink`,
   which sets the Q-Link to the fader value directly (smooth), and removes the mapping

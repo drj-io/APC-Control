@@ -33,18 +33,23 @@ signal path at run time.
   Installed alongside the `.lua`.
 - `device.ini` — unsigned template (no checksum); only used to re-sign after editing
   the `.lua`. It also documents the port-match strings (see Troubleshooting → Note mode).
+- `settings.txt` — not in this repo: the installer writes it on the MPC, beside the two
+  installed files. It holds the [fader takeover](#fader-takeover) and can be changed
+  without re-signing.
 
 ## Install
 
 Run the installer from the project folder — `./install.sh` on macOS/Linux, or
 double-click `install.bat` on Windows — as described in the
-[main README](../../README.md#install). It copies both files to
+[main README](../../README.md#install). It asks which
+[fader takeover](#fader-takeover) you want and copies both files to
 **`/nvme/MPC Documents/Devices/APC mini mk2/`** on the MPC. Then save your project,
 restart the MPC software (the installer offers to), and plug in the APC: all pads
 flash white for ~1 s, then show the matrix.
 
 Check it loaded: `ssh root@<mpc-address> 'journalctl -u acvs | grep apcMiniMk2'` — a
-normal start shows `script file loaded`, then `ready` once the APC is connected.
+normal start shows `script file loaded`, the `fader takeover:` in use, then `ready`
+once the APC is connected.
 
 ## Controls
 
@@ -102,6 +107,40 @@ While Shift is held, the active mode lights on the track-button row; if the fade
 off, none of buttons 1–4 are lit. The **master fader** (9) sets the master track's
 volume, but only while some fader mode is on.
 
+## Fader takeover
+
+A fader is often not where the MPC's value is: you just switched fader mode, moved
+the 8×8 window to other tracks, or changed the value on the MPC itself. The **fader
+takeover** decides what happens when you then move that fader. You choose it when you
+install.
+
+| Takeover | Moving the fader… | Ableton calls it |
+|---|---|---|
+| **pickup** (default) | does nothing until the fader passes the MPC's value (or lands within two steps of it); from then on the value follows the fader | Pickup |
+| **scaled** | moves the value at once, from where it is, in the direction you move; the value uses up its remaining range over the fader's remaining travel, so both reach the top or the bottom together | Value Scaling |
+| **jump** | sets the value to the fader's position | None |
+
+- With **scaled**, the less travel the fader has left, the faster the value moves. A
+  fader near the top that controls a low value takes it to full in that short distance.
+- It applies to the **Volume, Pan and Send** modes and to the **master fader**.
+  **Device** mode always jumps: there the MPC maps the faders straight to the Q-Links
+  and the script never sees them move.
+- The script learns where a fader is the first time you move it, so with pickup or
+  scaled the very first touch of a fader after start-up may do nothing.
+
+**Changing it:** run the installer again, e.g. `./install.sh --takeover scaled`
+(Windows: `install.bat -Takeover scaled`), or edit `settings.txt` in the device folder
+on the MPC. It holds one line:
+
+```
+faderTakeover = pickup
+```
+
+The new choice applies the next time the APC is plugged in, so unplugging and
+replugging it is enough; no MPC restart is needed for this.
+The log shows what is in use: `fader takeover: pickup`. If `settings.txt` is missing
+or the value isn't one of the three, the script uses pickup and the log says why.
+
 ## Track-button modes
 
 **Shift + a scene button** (top to bottom: *Clip Stop / Solo / Mute / Rec Arm /
@@ -145,6 +184,10 @@ You can also stop a track by pressing an **empty pad** in its column.
 
 ## Troubleshooting
 
+- **A fader does nothing.** The faders are off until you pick a fader mode (Shift +
+  track buttons 1–4). With the default **pickup** takeover a fader also does nothing
+  until it passes the MPC's current value: sweep it through its travel once. See
+  [Fader takeover](#fader-takeover).
 - **Nothing lights up.** Check both files are in
   `/nvme/MPC Documents/Devices/APC mini mk2/`, unedited, and that the MPC was
   restarted after copying. Check the log (above).
@@ -174,5 +217,5 @@ folder, then restart the MPC. By hand:
 `apcMiniMk2.lua` and `apcMiniMk2.ini` are vendored from **Dara Gallagher's**
 `mpc_tools` (<https://github.com/daragallagher/mpc_tools>, MIT) and then customised
 here (Clip-Stop default; script drum mode; native note-mode routing; direct-mapped
-Device faders; volume taper; faders off by default). See
+Device faders; volume taper; faders off by default; fader takeover). See
 `../../THIRD_PARTY_LICENSES.md`.

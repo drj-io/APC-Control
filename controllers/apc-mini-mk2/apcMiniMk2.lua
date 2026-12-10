@@ -29,6 +29,8 @@
 --                    for the track in that column (volume/pan/send/device); OFF by default
 --   master fader 9   CC 56                                            -> master track volume (while
 --                                                                        any fader mode is on)
+--   Fader takeover (pickup / scaled / jump) is read from settings.txt beside this file; see
+--   faderTakeover below.
 -----------------------------------------------------------------------------------------------
 
 local deviceName = "apcMiniMk2"; -- must match the file name; the MPC exposes the table apcMiniMk2
@@ -135,6 +137,23 @@ local sendIndex = 1;          -- which send (1-4) in send mode
 local FADER_MODES = { [0] = "volume", [1] = "pan", [2] = "send", [3] = "device" };
 local FADER_MODE_COLUMN = { volume = 0, pan = 1, send = 2, device = 3 };
 
+-- Fader takeover: what a fader does while its position differs from the value it controls (after
+-- a fader-mode change, a window move, or a change made on the MPC itself).
+--   "pickup"  nothing changes until the fader passes the current value (no jump)
+--   "scaled"  the value moves as soon as the fader does, from where it is, and meets the fader at
+--             the ends of its travel (no jump)
+--   "jump"    the value snaps to the fader's position
+-- The installer writes the choice to the settings file (loadSettings); without one the default
+-- applies. Device mode is always "jump": its faders are mapped straight to Q-Links and never
+-- reach the script.
+local TAKEOVERS = { pickup = true, scaled = true, jump = true };
+local DEFAULT_TAKEOVER = "pickup";
+local faderTakeover = DEFAULT_TAKEOVER;
+local SETTINGS_NAME = "settings.txt"; -- in the same folder as this script
+local TAKEOVER_TOLERANCE = 2 / 127;   -- within two fader steps counts as "on the value"
+local masterFader = 8;                -- the 9th fader's index (faders 0-7 are the track faders)
+local faderPosition = {};             -- fader 0-8 -> its last known physical position, 0..1
+
 -- Track-button mode (like Ableton's APC mini): Shift + a scene button chooses what the 8 bottom
 -- buttons do to each track. Default "clipStop" = a plain bottom-button press stops that track's
 -- clips (preferred default here; "select" is the stock default). The mode persists; it is shown
@@ -181,6 +200,45 @@ local function report(label, ok, ...)
   return ok, ...;
 end
 local function try(label, fn) return report(label, pcall(fn)); end
+
+-- The folder the MPC loaded this script from, with its trailing slash; the installer's folder if
+-- the MPC doesn't say.
+local function scriptFolder()
+  local ok, source = pcall(function() return debug.getinfo(1, "S").source; end);
+  local folder = ok and type(source) == "string" and source:match("^@(.*/)[^/]*$");
+  return folder or "/nvme/MPC Documents/Devices/APC mini mk2/";
+end
+
+-- Read settings.txt from the script's folder (the installer writes it; it can be edited by hand).
+-- It holds lines like
+--     faderTakeover = pickup
+-- The MPC gives scripts no way to read a file except loadfile, so the file is read as Lua, in an
+-- environment of its own: it can't reach the MPC or this script, and a bare word stands for
+-- itself, so the value needs no quotes. No file, a file that doesn't parse or an unknown value
+-- leave the default. Each distinct outcome is logged once.
+local settingsReported;
+local function loadSettings()
+  faderTakeover = DEFAULT_TAKEOVER;
+  local note;   -- why the default is in use, if it is
+  local settings = setmetatable({}, { __index = function(_, name) return name; end });
+  -- loadfile returns the file as a function, or nil and a message (no file, or not valid Lua).
+  local ok, chunk, err = pcall(loadfile, scriptFolder() .. SETTINGS_NAME, "t", settings);
+  if not ok then
+    note = "can't read " .. SETTINGS_NAME .. ": " .. tostring(chunk);
+  elseif not chunk then
+    if tostring(err):find("cannot open", 1, true) then note = "no " .. SETTINGS_NAME;
+    else note = SETTINGS_NAME .. " not understood: " .. tostring(err); end
+  else
+    local ran, runError = pcall(chunk);
+    local takeover = rawget(settings, "faderTakeover");
+    if type(takeover) == "string" then takeover = takeover:lower(); end
+    if not ran then note = SETTINGS_NAME .. " not understood: " .. tostring(runError);
+    elseif TAKEOVERS[takeover] then faderTakeover = takeover;
+    else note = SETTINGS_NAME .. " needs faderTakeover = pickup, scaled or jump"; end
+  end
+  local line = "fader takeover: " .. faderTakeover .. (note and (" (default: " .. note .. ")") or "");
+  if line ~= settingsReported then settingsReported = line; log(line); end
+end
 
 -- Palette LED: behaviour (channel) + palette colour (velocity). Also used for buttons (ch 0).
 local function sendLed(note, channel, velocity)
@@ -483,7 +541,7 @@ local function clearListeners()
 end
 
 -----------------------------------------------------------------------------------------------
--- Faders -> track volume
+-- Faders -> track volume / pan / send, master volume
 -----------------------------------------------------------------------------------------------
 
 -- The normal-track list is indexed like clip-matrix columns while ActiveMatrix is "Normal"
@@ -493,11 +551,6 @@ local function trackForFader(fader)
   if global == nil or global < 0 or global >= mpc.tracks.normalTracks.Count.value then return nil; end
   return mpc.tracks.normalTracks[global];
 end
-
--- MPC track Volume is a LINEAR gain in 0..1, but its on-screen faders use a 'square' law (the
--- read-only VolumeDB property documents this), so a linear write feels on/off - the whole top of
--- the travel sits within a few dB of unity. Square the fader position to get the normal feel.
-local function faderGain(value) local p = value / 127; return p * p; end
 
 -- Device fader mode maps the 8 fader CCs straight to the current track's Q-Links (plugin params):
 -- the MPC sets each Q-Link to the fader's value directly (smooth), instead of nudging the on-screen
@@ -515,32 +568,81 @@ local function applyFaderRouting(toQlink)
     else
       try("RemoveAbsoluteCCToQLink", function() q.RemoveAbsoluteCCToQLink(0, cc); end);
       try("AddCCToScript(dev)", function() script.AddCCToScript(0, cc); end);
+      faderPosition[fader] = nil;   -- the script didn't see it move while it was on a Q-Link
     end
   end
 end
 
--- The fader's position sets the chosen parameter of the track in that column (fader mode).
-local function handleFader(fader, value)
-  if faderMode == "off" or faderMode == "device" then return; end  -- off: inert; device: on Q-Links
-  local track = trackForFader(fader);
-  if not track then return; end
-  if faderMode == "volume" then
-    track.Volume.value = faderGain(value);        -- square taper (see faderGain)
-  elseif faderMode == "pan" then
-    try("fader pan", function() track.Pan.value = value / 127; end);
-  elseif faderMode == "send" then
-    try("fader send", function() track["Send" .. sendIndex].value = value / 127; end);
+-- The track and property name a fader controls in the current fader mode. The 9th fader is always
+-- the master track's volume, like Ableton's master fader (masterTracks[0] is the main master, the
+-- same object shape as a normal track). Nothing in Device mode: those faders are on the Q-Links.
+local function faderTarget(fader)
+  if fader == masterFader then
+    local masters = mpc.tracks.masterTracks;
+    return masters and masters[0], "Volume";
   end
-  -- "device" faders are mapped straight to Q-Links (applyFaderRouting), so they never reach here.
+  if faderMode == "volume" then return trackForFader(fader), "Volume";
+  elseif faderMode == "pan" then return trackForFader(fader), "Pan";
+  elseif faderMode == "send" then return trackForFader(fader), "Send" .. sendIndex;
+  end
 end
 
--- The 9th fader always drives the master track's volume, like Ableton's master fader (independent
--- of the fader mode). masterTracks[0] is the main master, the same object shape as a normal track.
-local function handleMasterFader(value)
-  if faderMode == "off" then return; end   -- master is live only while a fader mode is on
-  try("master volume", function()
-    local mt = mpc.tracks.masterTracks and mpc.tracks.masterTracks[0];
-    if mt and mt.Volume then mt.Volume.value = faderGain(value); end
+local function clamp01(x) return math.max(0, math.min(1, x)); end
+
+-- A property's value as a fader position, 0..1, and back. MPC track Volume is a LINEAR gain in
+-- 0..1, but its on-screen faders use a 'square' law (the read-only VolumeDB property documents
+-- this), so a linear write feels on/off - the whole top of the travel sits within a few dB of
+-- unity. A volume is therefore the fader position squared; pan and sends are the position itself.
+local function readPosition(property, isVolume)
+  local v = property.value;
+  if type(v) ~= "number" then error("value is a " .. type(v)); end
+  if isVolume then v = math.sqrt(math.max(0, v)); end
+  return clamp01(v);
+end
+
+local function writePosition(property, isVolume, position)
+  position = clamp01(position);
+  property.value = isVolume and position * position or position;
+end
+
+-- The fader-takeover rule. A fader moved from `prev` (nil when its position isn't known yet) to
+-- `p` while the value it controls sits at `cur`, all as fader positions 0..1. Returns the
+-- position to write, or nil to leave the value alone.
+local function takeoverPosition(p, prev, cur)
+  if faderTakeover == "jump" then return p; end
+  if faderTakeover == "scaled" then
+    -- Move the value by the same share of its remaining range as the fader moved of its
+    -- remaining travel, so both reach the end together. In sync, this is just p.
+    if prev == nil or p == prev then return nil; end
+    if p > prev then return cur + (1 - cur) * (p - prev) / (1 - prev); end
+    return cur * p / prev;
+  end
+  -- pickup: follow the fader once it is on the value, or passes it.
+  if math.abs(p - cur) <= TAKEOVER_TOLERANCE then return p; end                       -- landed on it
+  if prev == nil then return nil; end
+  if math.abs(prev - cur) <= TAKEOVER_TOLERANCE then return p; end                    -- was on it
+  if (prev - cur) * (p - cur) <= 0 then return p; end                                 -- passed it
+  return nil;
+end
+
+-- A fader moved (fader 0-7, or masterFader; value 0-127). Its position is noted even when it
+-- controls nothing, so that takeover knows where the fader is once it does.
+local function handleFader(fader, value)
+  local p, prev = value / 127, faderPosition[fader];
+  faderPosition[fader] = p;
+  if faderMode == "off" then return; end      -- faders (and the master) are live only in a mode
+  local track, name = faderTarget(fader);
+  if not track then return; end               -- Device mode, or no track in that column
+  local label = (fader == masterFader and "master " or "fader ") .. name;
+  try(label, function()
+    local property, isVolume = track[name], name == "Volume";
+    local position = p;
+    if faderTakeover ~= "jump" then
+      -- A value that can't be read can't be picked up: fall back to jump for that parameter.
+      local ok, cur = report(label .. " read", pcall(readPosition, property, isVolume));
+      if ok then position = takeoverPosition(p, prev, cur); end
+    end
+    if position then writePosition(property, isVolume, position); end
   end);
 end
 
@@ -734,7 +836,7 @@ end
 
 function apcMiniMk2.HandleMIDICC(channel, cc, value)
   if cc >= faderCCBase and cc < faderCCBase + cols then handleFader(cc - faderCCBase, value);
-  elseif cc == masterFaderCC then handleMasterFader(value);
+  elseif cc == masterFaderCC then handleFader(masterFader, value);
   end
 end
 
@@ -816,6 +918,8 @@ function apcMiniMk2.OnLoad()
 
   shiftHeld = false;
   loaded = true;
+  loadSettings();        -- again, so an edited settings.txt applies when the APC is replugged
+  faderPosition = {};    -- the faders may have moved while the APC was away
 
   local a = aperture();
   a.SetColumns(cols);
@@ -846,5 +950,7 @@ function apcMiniMk2.OnUnload()
 end
 
 -- Runs when the MPC reads this file, before any APC is attached: proves the file was found and
--- accepted (folder location and checksum are right), independently of the port-name match.
+-- accepted (folder location and checksum are right), independently of the port-name match. The
+-- settings are read here too, so the log shows the fader takeover in use without an APC attached.
 log("script file loaded");
+loadSettings();

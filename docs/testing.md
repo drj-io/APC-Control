@@ -26,6 +26,10 @@ results from the first on-device validation.
 | 6 | Faders | Move fader *n*; track *n*'s volume follows on the MPC mixer; master fader → master track |
 | 7 | Banking | Shift + ◀/▶ (or ▲/▼); the 8×8 window moves across a matrix larger than 8×8; LEDs refresh |
 | 8 | Robustness | Reboot the MPC; the script auto-loads (files persist on `/nvme`). Trip Drum/Note mode (Shift + Scene 6/7) and recover (press again) |
+| 9 | Fader takeover: pickup | With a fader away from its track's value, move it: the value holds until the fader passes it, then follows, also in fast sweeps. Repeat for Pan, Send and the master fader |
+| 10 | Fader takeover: scaled | `./install.sh --takeover scaled --no-restart`, replug the APC. The value moves at once without a snap and reaches the top/bottom with the fader |
+| 11 | Fader takeover: jump | `./install.sh --takeover jump --no-restart`, replug the APC. The value snaps to the fader position |
+| 12 | Takeover after a change | In pickup or scaled: switch fader mode, move the window (Shift + arrows), or change the value on the MPC; the next fader move must not jump |
 
 Notes:
 - **Banking needs a matrix bigger than 8×8** to show movement — add a 9th+ track
@@ -92,13 +96,41 @@ Further edits to `apcMiniMk2.lua` (re-signed each time), driven by live testing:
 Routing confirmed in **Preferences → MIDI/Sync**: `APC mini mk2 Notes` input has
 **TRACK** enabled (and GLOBAL/CONTROL off), so native Note mode plays the current track.
 
+## Fader takeover — MPC XL, MPC OS 3.10.1.12, 2026-12-09
+
+New in the script: pickup / scaled / jump, chosen at install and kept in
+`settings.txt` beside the script (see
+[`mpc-controller-scripts.md`](mpc-controller-scripts.md#the-lua-environment)).
+Re-signed and deployed with `install.sh`.
+
+| Test | How | Result |
+|---|---|---|
+| Script reads `settings.txt` on the MPC | journal after restart | ✅ `script file loaded`, `fader takeover: pickup`, `ready`; no `failed:` lines during the whole session |
+| A changed setting applies on replug | change with `--takeover … --no-restart`, replug the APC, journal | ✅ `fader takeover: scaled` then `ready`; same for `jump` |
+| **Pickup**, Volume | hands-on | ✅ holds until the fader passes the value, then follows, including quick sweeps |
+| **Pickup**, Pan and master fader | hands-on | ✅ reported the same (the journal confirms Pan was selected) |
+| **Scaled**, Volume | hands-on, after a replug | ✅ moves at once, no snap, reaches the top with the fader |
+| **Jump**, Volume | hands-on, after a replug | ✅ snaps to the fader |
+| Pickup / scaled in **Send** mode | hands-on | ❔ not confirmed: the journal shows Send mode (`fader mode: send 1`) was never selected during these runs |
+| No jump after a fader-mode switch, a window move, or a change on the MPC | local harness only | ❔ not tried by hand on the MPC |
+| Device mode unchanged | — | ❔ not re-tested (its code path is untouched apart from forgetting fader positions on exit) |
+
+The takeover rules were also run on a computer, loading the real `apcMiniMk2.lua`
+against a stubbed MPC (plain Lua 5.5; the MPC runs Lua 5.4): all three takeovers in
+Volume, Pan, Send and on the master fader; pickup after a window move, after Device
+mode and after an outside change; values at the top and bottom of the range; and
+`settings.txt` in the installer's format, quoted, without spaces, with capitals and
+CRLF, with an unknown value, empty, and not valid Lua (the last three give the default).
+All passed.
+
 ## Installers — 2026-12-07
 
 | Installer | Platform | Result |
 |---|---|---|
 | `install.sh` | macOS → MPC Live III (3.10.1.12) | ✅ install (hash verified), `--uninstall`, uninstall when absent, reinstall, unreachable-host error |
+| `install.sh` | macOS → MPC XL (3.10.1.12), 2026-12-09 | ✅ `--takeover` (and bad values rejected before connecting), the question (1-3, a name, Enter for the current choice, a wrong answer asked again), `--yes` keeps the MPC's current choice, first install without `settings.txt` gives pickup, `--uninstall` removes `settings.txt` with the folder |
 | `install.sh` | Linux | ❔ untested |
-| `install.bat` / `install.ps1` | Windows 10/11 | ❔ untested |
+| `install.bat` / `install.ps1` | Windows 10/11 | ❔ untested, including the new `-Takeover` option and question |
 
 ## MPC Live III — in progress
 
