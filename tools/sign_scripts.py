@@ -16,6 +16,7 @@ that <script>.ini and <script>.lua into <MPC Documents>/Devices/<any folder>/ on
 
 Usage:
     python3 sign_scripts.py --img MPC-3.10.1-Gen2-update.img my-device/
+    python3 sign_scripts.py --img MPC-3.10.1-Gen2-update.img --check my-device/   (writes nothing)
 
 --img needs 7zz (7-Zip) to read the image's root filesystem.
 """
@@ -117,7 +118,8 @@ def read_template(device_dir: Path) -> tuple[list[tuple[str, str]], str]:
     return fields, dict(fields)["device"]
 
 
-def sign_device(device_dir: Path, seed: bytes) -> None:
+def signed_ini(device_dir: Path, seed: bytes) -> tuple[str, Path, str, bytes]:
+    """The device name, the path of its signed .ini, the checksum and the .ini's bytes."""
     fields, device = read_template(device_dir)
     script = dict(fields)["script"]
     if "/" in script or not script.endswith(".lua"):
@@ -129,22 +131,50 @@ def sign_device(device_dir: Path, seed: bytes) -> None:
     checksum = hashlib.sha256(lua + seed).hexdigest()
     ini_name = script[: -len(".lua")] + ".ini"
     ini = ("[info]\n" + "".join(f"{k}={v}\n" for k, v in fields) + f"checksum={checksum}\n").encode()
-    out = device_dir / ini_name
+    return device, device_dir / ini_name, checksum, ini
+
+
+def sign_device(device_dir: Path, seed: bytes) -> None:
+    device, out, checksum, ini = signed_ini(device_dir, seed)
     out.write_bytes(ini)
     print(f"{device}: checksum {checksum}")
     print(f"{device}: wrote    {out}")
+
+
+def check_device(device_dir: Path, seed: bytes) -> bool:
+    """True if the signed .ini on disk is what signing would write now. Writes nothing."""
+    device, out, checksum, ini = signed_ini(device_dir, seed)
+    if not out.is_file():
+        print(f"{device}: {out} is missing: sign the script")
+        return False
+    have = out.read_bytes()
+    if have == ini:
+        print(f"{device}: {out.name} matches the script ({checksum[:12]}…)")
+        return True
+    if f"checksum={checksum}\n".encode() not in have:
+        print(f"{device}: {out.name} has a stale checksum: the .lua changed since it was signed. Sign it again.")
+    else:
+        print(f"{device}: {out.name} differs from device.ini (the checksum is right). Sign it again, "
+              f"or copy the change into device.ini.")
+    return False
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Sign MPC device scripts (write <script>.ini with its checksum).")
     ap.add_argument("devices", nargs="+", type=Path, help="device folder(s), each with device.ini + <script>.lua")
     ap.add_argument("--img", required=True, type=Path, help="stock MPC OS 3.10.1 Gen2 firmware image")
+    ap.add_argument("--check", action="store_true",
+                    help="write nothing: report whether each signed .ini still matches its .lua and device.ini "
+                         "(exit status 1 if any doesn't)")
     args = ap.parse_args()
     for device_dir in args.devices:
         if not device_dir.is_dir():
             sys.exit(f"{device_dir}: not a device folder")
 
     seed = read_seed(args.img)
+    if args.check:
+        results = [check_device(device_dir, seed) for device_dir in args.devices]
+        sys.exit(0 if all(results) else 1)
     for device_dir in args.devices:
         sign_device(device_dir, seed)
 

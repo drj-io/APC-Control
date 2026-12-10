@@ -1,7 +1,15 @@
 # APC-Control
 
-Use an **Akai APC mini mk2** as a hands-on controller for the **clip matrix** on a
-standalone **Akai MPC** — no computer needed once it's installed.
+Use other makers' controllers as hands-on control surfaces for a standalone **Akai MPC**
+— no computer needed once they're installed. Each controller is a separate script, and
+you install the ones you own.
+
+| Controller | What it does on the MPC | Guide | Status |
+|---|---|---|---|
+| **Akai APC mini mk2** | Clip launcher, drum and note pads, faders for volume / pan / sends / Q-Links | [guide](controllers/apc-mini-mk2/README.md) | ✅ tested on the MPC XL |
+| **Ableton Push 2** | Clip launcher, transport, encoders for volume / pan / sends / Q-Links, tempo, drum and note pads with scales and layouts, 21 themes; the display with a helper program | [guide](controllers/push-2/README.md) | 🟡 first hardware pass on the MPC XL; [details](docs/testing-push-2.md) |
+
+## The APC mini mk2 in short
 
 - The 8×8 pads launch and stop clips; their LEDs show each clip's **colour** and
   whether it's **playing, queued or recording**. Changes made on the MPC show up on
@@ -14,8 +22,8 @@ standalone **Akai MPC** — no computer needed once it's installed.
   **volume, pan, sends** or the plugin's **Q-Links**. You choose how a fader takes
   over a value it isn't sitting on: **pickup**, **scaled** or **jump**.
 
-It runs as a **device script**, a small Lua program the MPC itself loads when the APC
-is plugged in. Nothing on the MPC is patched or replaced.
+Each controller runs as a **device script**, a small Lua program the MPC itself loads
+when the controller is plugged in. Nothing on the MPC is patched or replaced.
 
 ## Compatibility
 
@@ -29,8 +37,8 @@ is plugged in. Nothing on the MPC is patched or replaced.
 | Installer on **Linux** | ❔ Untested |
 | Installer on **Windows** | ❔ Untested |
 
-Needs the MPC's **clip workflow** (the Clip Matrix). If the APC lights every clip red,
-your MPC doesn't have it enabled.
+Needs the MPC's **clip workflow** (the Clip Matrix). If the controller lights every pad
+red, your MPC doesn't have it enabled.
 
 ## Install
 
@@ -60,11 +68,19 @@ Download it (**Code → Download ZIP** on GitHub, then unzip) or `git clone` it.
 | **Windows 10/11** | Double-click **`install.bat`** | untested |
 
 The installer asks for the MPC's address (or pass it: `./install.sh mpc-xl.local`),
-checks the MPC's model and OS version, copies two files to
-`/nvme/MPC Documents/Devices/APC mini mk2/` on the MPC, and verifies the copy.
+checks the MPC's model and OS version, and asks **which controllers** to install: a
+list you tick, with the ones already on the MPC ticked for you. For each it copies two
+files to its own folder under `/nvme/MPC Documents/Devices/` on the MPC and verifies
+the copy. The **Push 2** also gets the program that draws on its display, in the same
+folder, started at once (this doesn't touch the MPC software).
 
-It also asks which **fader takeover** you want: what a fader does while it isn't
-where the MPC's value is, for example just after you switch fader mode.
+To skip the list, name them: `./install.sh --device push-2 mpc-xl.local`, several as
+`--device apc-mini-mk2,push-2`, or `--all`. `./install.sh --list` shows the names.
+(Windows: `install.bat -Device push-2`, `-All`, `-List`.)
+
+For the **APC mini mk2** it also asks which **fader takeover** you want: what a fader
+does while it isn't where the MPC's value is, for example just after you switch fader
+mode.
 
 | Takeover | What moving the fader does |
 |---|---|
@@ -78,22 +94,38 @@ offers your current choice as the default, and the change applies when you unplu
 replug the APC (no MPC restart needed for that). More in the
 [user guide](controllers/apc-mini-mk2/README.md#fader-takeover).
 
+For the **Push 2** you can pick one of 21 **themes** (the look of its lights and
+display) and the colour a playing clip pulses to:
+`./install.sh --theme neon --play-colour FF8800 mpc-xl.local` (Windows:
+`install.bat -Theme neon -PlayColour FF8800`). Without these options the installer
+leaves the Push 2's settings as they are; the Setup button on the Push changes the theme
+too. Pictures and the choices are in the
+[user guide](controllers/push-2/README.md#themes-and-the-play-colour).
+
 The first time you connect, SSH asks whether to trust the MPC (`Are you sure you want
 to continue connecting?`): type `yes`.
 
-### 4. Restart the MPC software and plug in the APC
+### 4. Restart the MPC software and plug in the controller
 
 The MPC loads device scripts when its software starts. **Save your project first**,
 then either let the installer restart the MPC software (it asks), or power-cycle the
-MPC. Plug the APC into the MPC's USB-A port: all pads flash white, then show the clip
-matrix.
+MPC. Plug the controller into the MPC's USB-A port: all pads flash white, then show the
+clip matrix. (The Push 2 also needs its power supply, or its lights are very dim.)
 
-The script stays installed through reboots and only needs reinstalling if you change
-it.
+The scripts stay installed through reboots and only need reinstalling if you change
+them. The Push 2's display program has to be started after each power-on, and nothing
+in the MPC's system does that, so the Push 2 script does it, through a small library of
+its own (`push2-helper.so`): after a power-on the display comes up by itself (seen on
+the MPC XL; [details](docs/push-2-display.md#starting-after-a-power-on)). If it stays
+dark, run the installer again with `--no-restart` (Windows: `-NoRestart`): it starts
+the display without touching the MPC software.
 
 ### Uninstall
 
 `./install.sh --uninstall` (Windows: `install.bat -Uninstall`), then restart the MPC.
+The Push 2's display program is stopped and removed with it.
+With more than one controller installed it asks which to remove; or name it:
+`./install.sh --uninstall --device push-2`.
 
 ### Installing by hand
 
@@ -101,17 +133,20 @@ Any SFTP client (Cyberduck, FileZilla, WinSCP…) works too. Connect to the MPC 
 `root` with no password, create the folder `/nvme/MPC Documents/Devices/APC mini mk2/`
 and copy `controllers/apc-mini-mk2/apcMiniMk2.ini` and `apcMiniMk2.lua` into it. Use
 **binary** transfer mode, since a client that converts line endings breaks the script.
+(Push 2: folder `Push 2`, files `controllers/push-2/push2.ini` and `push2.lua`.)
 
 For a fader takeover other than pickup, also put a text file named `settings.txt` in
-that folder, holding the one line `faderTakeover = scaled` (or `jump`).
+that folder, holding the one line `faderTakeover = scaled` (or `jump`). The Push 2's
+`settings.txt` is optional and holds its theme and play colour (see its
+[guide](controllers/push-2/README.md#themes-and-the-play-colour)).
 
 ## Using it
 
-The full guide (every button, the pad, fader and track-button modes, what the
-lights mean, and troubleshooting) is in
-[`controllers/apc-mini-mk2/README.md`](controllers/apc-mini-mk2/README.md).
+Each controller has a full guide (every button, the modes, what the lights mean, and
+troubleshooting): [APC mini mk2](controllers/apc-mini-mk2/README.md),
+[Push 2](controllers/push-2/README.md).
 
-Quick reference:
+APC mini mk2 quick reference:
 
 | Control | Does | With Shift |
 |---|---|---|
@@ -124,46 +159,70 @@ Quick reference:
 
 MPC OS 3.10.1 has a built-in **Lua controller-script layer**: it scans
 `MPC Documents/Devices/<folder>/` for `.ini` + `.lua` pairs and runs them inside the
-MPC app. This script listens to the MPC's clip-matrix properties (clip colour, state,
-selection, scene state) to light the APC, and calls the MPC's own actions (launch
-clip/row, stop track, volume…) when you press things. The MPC only loads a script
-whose `.ini` carries a matching checksum. The `.ini` in this repo is already signed
-for MPC OS 3.10.1.12, so installing needs no signing. Your one install-time choice,
-the fader takeover, is kept in a `settings.txt` beside the script, which the script
-reads when it loads.
+MPC app. A script listens to the MPC's properties (clip colour and state, scene state,
+track mute and solo, transport…) to light its controller, and calls the MPC's own
+actions (launch clip/row, stop track, volume…) when you press things. The MPC only
+loads a script whose `.ini` carries a matching checksum. The `.ini` files in this repo
+are already signed for MPC OS 3.10.1.12, so installing needs no signing. What you can
+choose (the APC's fader takeover, the Push 2's theme and play colour) is kept in a
+`settings.txt` beside the script, which the script reads when it loads and each time the
+controller is plugged in.
 
 More detail: [`docs/`](docs/).
 
 ## Editing the script and signing
 
-The MPC loads `apcMiniMk2.lua` only if `apcMiniMk2.ini`'s `checksum=` matches it, so
-**any** edit to the `.lua` (even a comment) needs re-signing. A future MPC OS update
+The MPC loads a script (`apcMiniMk2.lua`, `push2.lua`) only if the `checksum=` in the
+`.ini` beside it matches, so **any** edit to a `.lua` (even a comment) needs re-signing. A future MPC OS update
 could also change what the checksum is computed with. Either way,
 [`tools/sign_scripts.py`](tools/README.md) re-signs it using an MPC firmware image
 **you** supply. Firmware images are never included in or committed to this repo.
 Editing `.ini` fields such as port names needs no re-signing, and neither does
-changing the fader takeover: that lives in `settings.txt` on the MPC, not in the `.lua`.
+changing the fader takeover or the Push 2's theme: those live in `settings.txt` on the
+MPC, not in the `.lua`.
+
+Before installing an edited script, run [`tests/run.sh`](tests/README.md): it checks
+each controller on its own, on your computer, including (given the firmware image)
+that the signature still matches.
 
 ## Repository layout
 
 ```
 install.sh / install.bat / install.ps1   installers (macOS+Linux / Windows)
-controllers/apc-mini-mk2/
-  apcMiniMk2.lua   the controller script
-  apcMiniMk2.ini   its signed descriptor (ports + script + checksum)
+controllers/<controller>/                one folder per controller: apc-mini-mk2, push-2
+  <script>.lua     the controller script (apcMiniMk2.lua, push2.lua)
+  <script>.ini     its signed descriptor (ports + script + checksum)
   device.ini       unsigned template, used only when re-signing
+  device.conf      what the installer needs: name, folder on the MPC, script, settings
+  push-2 only:
+  push2-helper     the program that draws on the Push's display, built for the MPC
+  push2-helper.sh  runs it on the MPC as a service
+  push2-helper.so  the library the script loads to start it after a power-on, built for the MPC
+  helper/          their source (Go, and one C file); build.sh builds both, deploy.sh is for
+                   working on them. The built files are kept here, so installing needs no compiler
   README.md        user guide: controls, modes, lights, troubleshooting
+tests/
+  run.sh           check one controller, or all, on a computer (no MPC needed)
+  lib/mpc_stub.lua a stand-in for the MPC's script environment
+  <controller>/    that controller's tests
 tools/
-  sign_scripts.py  re-sign after editing the .lua (needs your own firmware image)
+  sign_scripts.py  re-sign after editing a .lua (needs your own firmware image)
+  mpc_midi.py      send MIDI to / record MIDI from a controller plugged into the MPC
 docs/
-  protocol-apc-mini-mk2.md   APC mini mk2 MIDI reference
   mpc-controller-scripts.md  the MPC's Lua controller API, as far as it's known
-  testing.md                 test checklist and on-device results
+  protocol-apc-mini-mk2.md   APC mini mk2 MIDI reference
+  protocol-push-2.md         Push 2 MIDI reference
+  testing.md                 APC mini mk2: test checklist and on-device results
+  testing-push-2.md          Push 2: the same
+  push-2-display.md          Push 2: how the display is driven, and what is left to do
+  images/push-2-themes/      Push 2: pictures of the 21 themes
 ```
 
 ## Ideas and known gaps
 
-- Drum mode covers the MPC's current 16-pad bank; it could span all 64 pads (four
+- Push 2: most editing keys have no action yet (see its
+  [guide](controllers/push-2/README.md#known-gaps)).
+- APC mini mk2: drum mode covers the MPC's current 16-pad bank; it could span all 64 pads (four
   banks) via `AddNoteToMpcPadQuadrant`.
 - Clip colours use the APC's nearest palette colour; the lookup could be tuned.
 - The APC's own Note mode has its own scale settings (hold Shift + Note); it can't
@@ -177,7 +236,7 @@ with what happened, so the compatibility table can be updated.
 This is an independent community project, **not affiliated with or endorsed by Akai
 Professional or inMusic**. "Akai", "MPC" and "APC" are their trademarks. It uses
 the controller-script feature built into MPC OS and changes nothing on the MPC beyond
-adding one folder of files. Turning on Developer SSH and installing
+adding one folder of files per controller. Turning on Developer SSH and installing
 third-party scripts is **at your own risk**; the software comes with no warranty (see
 [`LICENSE`](LICENSE)).
 

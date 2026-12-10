@@ -129,8 +129,10 @@ All passed.
 |---|---|---|
 | `install.sh` | macOS → MPC Live III (3.10.1.12) | ✅ install (hash verified), `--uninstall`, uninstall when absent, reinstall, unreachable-host error |
 | `install.sh` | macOS → MPC XL (3.10.1.12), 2026-12-09 | ✅ `--takeover` (and bad values rejected before connecting), the question (1-3, a name, Enter for the current choice, a wrong answer asked again), `--yes` keeps the MPC's current choice, first install without `settings.txt` gives pickup, `--uninstall` removes `settings.txt` with the folder |
+| `install.sh`, multi-device | macOS → MPC XL (3.10.1.12), 2026-12-09 | ✅ `--list`; `--device` (one, two); `--yes` with no device updates what is on the MPC; `--takeover` alone still means the APC; the tick list on a terminal; `--uninstall --device push-2`, also when it isn't there; one restart with a verdict per device. A reinstall of the APC left all three of its files byte-identical |
+| `install.sh`, the Push 2's display helper | macOS → MPC XL (3.10.1.12), 2026-12-10 | ✅ `--device push-2 --no-restart`: the program, `push2-helper.sh` and `push2-helper.so` copied and verified, the helper started as the service `push2-helper` and drawing; a helper left running from `/tmp` by the old `deploy.sh` was stopped first (after a fix: the MPC's `pgrep -x` finds nothing, `pidof` does); a second install replaced the running one. `--uninstall --device push-2 --yes --no-restart`: the helper stopped (`Deactivated successfully`), no `push2-helper` process, service or `/run/push2-helper` left, the device's folder gone, the other device's folder and the MPC software untouched; a second `--uninstall` says there is nothing to remove; an install straight after brought the helper back. The folder's `settings.txt` goes with it (it was saved and put back by hand) |
 | `install.sh` | Linux | ❔ untested |
-| `install.bat` / `install.ps1` | Windows 10/11 | ❔ untested, including the new `-Takeover` option and question |
+| `install.bat` / `install.ps1` | Windows 10/11 | ❔ untested, including the `-Takeover` option and question and the Push 2's display helper |
 
 ## MPC Live III — in progress
 

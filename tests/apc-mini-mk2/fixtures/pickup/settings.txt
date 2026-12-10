@@ -1,0 +1,3 @@
+-- APC mini mk2 settings, written by the installer (see the README).
+-- faderTakeover: pickup, scaled or jump
+faderTakeover = pickup
