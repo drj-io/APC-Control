@@ -369,18 +369,18 @@ the MPC doesn't need restarting.
 
 - **The display** is driven over a separate USB connection, not MIDI, which the MPC's
   script layer can't reach. A helper program on the MPC (`push2-helper`, source in
-  [`helper/`](helper/)) draws on it from what the script reports. The installer copies
-  it beside the script and starts it as a service. It has to be started again after
-  each power-on, and nothing in the MPC's system does that (it keeps no start-up
-  setting through a power-off), so the script does:
-  - **By itself:** at each plug-in of the Push the script loads a small library of ours,
+  [`helper/`](helper/)) draws on it from what the script reports. **It starts by
+  itself**, also after a power-on: there is nothing to run by hand.
+  - **How:** the installer copies the helper beside the script and starts it as a
+    service. The MPC keeps no start-up setting through a power-off, so at each plug-in
+    of the Push the script starts it again, through a small library of ours,
     `push2-helper.so` (source: [`helper/starter/starter.c`](helper/starter/starter.c)),
     whose one function runs `push2-helper.sh start`. That puts a few lines of our compiled
     code inside the MPC software; delete `push2-helper.so` from the Push 2's folder on
     the MPC to switch it off. Seen on the MPC XL (2026-12-10): the display came up by
     itself after a power-on, and the MPC software ends cleanly with the library loaded.
-  - **From a computer**, if the display stays dark: run the installer again with
-    `--no-restart` (Windows: `-NoRestart`). It does not touch the MPC software.
+  - **If the display stays dark all the same:** run the installer again from a computer
+    with `--no-restart` (Windows: `-NoRestart`). It does not touch the MPC software.
 
   Everything else on the Push works without the display. See
   [`docs/push-2-display.md`](../../docs/push-2-display.md#starting-after-a-power-on).
