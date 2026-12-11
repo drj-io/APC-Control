@@ -177,3 +177,40 @@ func TestKeysAgreeWithScript(t *testing.T) {
 		}
 	}
 }
+
+// A menu in every theme: each thing to choose is over its button, a button without one has
+// nothing over it, and the title is across the middle.
+func TestMenuPage(t *testing.T) {
+	s := load(t, "menu.json")
+	box := func(col int) image.Rectangle {
+		return image.Rect(col*columnWidth+2, 2, (col+1)*columnWidth-2, 28)
+	}
+	for _, th := range themes {
+		blank := *s // the same page with nothing to choose and no title
+		blank.Menu = &Menu{}
+		empty := render(&blank, th)
+		img := render(s, th)
+		for _, other := range []string{"keys.json", "scale.json"} {
+			if differ(img, render(load(t, other), th), img.Bounds()) < 3000 {
+				t.Errorf("%s: the menu should not look like %s", th.ID, other)
+			}
+		}
+		for col, item := range s.Menu.Items {
+			if got := differ(img, empty, box(col)); (got > 0) != (item != "") {
+				t.Errorf("%s: column %d (%q): %d pixels drawn", th.ID, col+1, item, got)
+			}
+		}
+		if differ(img, empty, image.Rect(300, 50, 660, 104)) < 200 {
+			t.Errorf("%s: the title is missing", th.ID)
+		}
+		named := *s
+		named.Menu = &Menu{Title: "Add track", Items: []string{"Drum", "Keygroup", "Synth"}}
+		if differ(img, render(&named, th), box(2)) == 0 {
+			t.Errorf("%s: another name over the third button looks the same", th.ID)
+		}
+	}
+	// A state that says menu but has none is drawn as the usual page, not a crash.
+	bare := *s
+	bare.Menu = nil
+	render(&bare, themes[0])
+}

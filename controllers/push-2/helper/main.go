@@ -1,6 +1,7 @@
 // push2-helper runs on the MPC, beside the MPC software, and draws on the Ableton Push 2's
 // display, which a controller script cannot reach. The Push 2 script writes what there is to
-// show to a file (see state.go); this program draws it.
+// show to a file (see state.go); this program draws it. For one page it also reads the MPC's own
+// screen, to show a part of it on the Push (mirror.go).
 //
 //	push2-helper run [-theme NAME] [-state FILE] [-settings FILE]
 //	                                                     draw the state on the display, until stopped
@@ -10,6 +11,8 @@
 //	                                                     (<theme>-scale.png and all-scale.png
 //	                                                     for a state with the scale page open)
 //	push2-helper testpattern [-seconds N]                colour bars, to check the display itself
+//	push2-helper mirror -png OUT [-list NAME]            the part of the MPC's screen that a list
+//	                                                     page would show now, into a PNG (on the MPC)
 //
 // -theme picks the look whatever the script asks for; without it the script's theme is used.
 // -settings is the script's settings.txt, where run saves the theme and the keys chosen on the
@@ -46,6 +49,7 @@ func main() {
 	named := flags.Bool("banner", false, "render: with the theme's name across the picture, as shown when it changes")
 	glitched := flags.Int64("glitch", 0, "render: glitched, as some themes are now and then; the number picks which glitch")
 	seconds := flags.Int("seconds", 20, "testpattern: how long to show it")
+	list := flags.String("list", "plugins", "mirror: which list on the MPC's screen")
 	flags.Parse(os.Args[2:])
 
 	if *theme != "" && !knownTheme(*theme) {
@@ -62,6 +66,8 @@ func main() {
 		err = renderThemes(*state, *dir)
 	case "testpattern":
 		err = testPattern(time.Duration(*seconds) * time.Second)
+	case "mirror":
+		err = mirrorPNG(*list, *out)
 	default:
 		usage()
 	}
@@ -74,7 +80,8 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: push2-helper run [-theme NAME] [-state FILE] [-settings FILE] |")
 	fmt.Fprintln(os.Stderr, "       render -png OUT [-theme NAME] [-banner] [-glitch N] [-state FILE] |")
-	fmt.Fprintln(os.Stderr, "       themes -out DIR [-state FILE] | testpattern [-seconds N]")
+	fmt.Fprintln(os.Stderr, "       themes -out DIR [-state FILE] | testpattern [-seconds N] |")
+	fmt.Fprintln(os.Stderr, "       mirror -png OUT [-list NAME]")
 	os.Exit(2)
 }
 
@@ -121,8 +128,11 @@ func run(statePath, theme, settingsPath string) error {
 		settings = saver{path: settingsPath}
 		glitches = newGlitcher(time.Now().UnixNano())
 		started  = time.Now()
-		moveAt   time.Time // a theme whose figures move: when its next picture is due
+		moveAt   time.Time         // a theme whose figures move: when its next picture is due
+		mirrored mirror            // the part of the MPC's own screen a page shows (mirror.go)
+		played   = startKeyboard() // the keys, as a MIDI keyboard on the MPC (keys.go)
 	)
+	defer played.stop()
 	save := func(force bool) {
 		if written, err := settings.flush(time.Now(), force); err != nil {
 			fmt.Println("settings:", err)
@@ -153,6 +163,7 @@ func run(statePath, theme, settingsPath string) error {
 				named = time.Now().Add(bannerFor)
 			}
 			state, dirty = s, true
+			played.set(s)
 			continue // take everything that is waiting before drawing
 		case sv := <-saves:
 			if settingsPath != "" {
@@ -164,6 +175,9 @@ func run(statePath, theme, settingsPath string) error {
 		save(false)
 		if !named.IsZero() && time.Now().After(named) {
 			named, dirty = time.Time{}, true
+		}
+		if mirrored.look(state, time.Now()) {
+			dirty = true
 		}
 		if state == nil || !state.Alive {
 			if d != nil {
@@ -265,6 +279,28 @@ func renderPNG(statePath, out, theme string, named bool, glitched int64) error {
 	return writePNG(out, img)
 }
 
+// mirrorPNG reads the MPC's screen once, as a list page with Mirror does, and writes what the
+// page would show: to check on an MPC that the screen can be read and where the list is.
+func mirrorPNG(list, out string) error {
+	if out == "" {
+		return fmt.Errorf("mirror needs -png OUT")
+	}
+	began := time.Now()
+	band, sum, err := readBand(screenLists[list], 0)
+	if err != nil {
+		return err
+	}
+	read := time.Now()
+	img := scaleBand(band)
+	scaled := time.Now()
+	if _, _, err := readBand(screenLists[list], sum); err != nil {
+		return err
+	}
+	ms := func(d time.Duration) string { return d.Round(100 * time.Microsecond).String() }
+	fmt.Printf("read in %s, scaled in %s; looked at again in %s\n", ms(read.Sub(began)), ms(scaled.Sub(read)), ms(time.Since(scaled)))
+	return writePNG(out, img)
+}
+
 // renderThemes draws one state in every theme: DIR/<theme>.png for each, and DIR/all.png with
 // all of them under one another, each under its name. For a state with the scale page open
 // the files are <theme>-scale.png and all-scale.png, so that both can be in one folder.
@@ -280,7 +316,9 @@ func renderThemes(statePath, dir string) error {
 		return err
 	}
 	suffix := ".png"
-	if state.Page == "scale" {
+	if state.Page == "menu" {
+		suffix = "-menu.png"
+	} else if state.Page == "scale" {
 		suffix = "-scale.png"
 	}
 	const caption, gap, margin = 26, 14, 16

@@ -58,7 +58,7 @@ worked on the XL with it.
 | CC | Encoder |
 |---|---|
 | 14 | Tempo (the one with detents) |
-| 15 | Swing (with detents too). The script uses it to scroll the scales while its scale page is open |
+| 15 | Swing (with detents too). The script uses it for the MPC's swing, and to scroll the scales while its scale page is open |
 | 71–78 | The eight above the display |
 | 79 | Master |
 

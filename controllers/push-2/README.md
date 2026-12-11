@@ -67,6 +67,12 @@ Press **Note**. The layout follows the current track's type:
 - **Everything else**: keys, in the root, scale and layout you choose on the
   [scale page](#keys-and-scales). The touch strip is pitch bend.
 
+The keys reach the MPC as a MIDI keyboard of their own, **Push 2 Keys**, which you will
+see among the MPC's MIDI inputs. The program that draws the Push's display also plays
+it: it hears the pads and sends the MPC the note each one stands for. So the keys play
+the current track as any keyboard does, and the MPC's own **Pad Perform** setting (which
+changes what the MPC's pads play) makes no difference to them.
+
 **Layout** switches between keys and drum pads by hand. The choice lasts until you
 change track.
 
@@ -178,8 +184,76 @@ so they always start from the parameter's current value: nothing jumps.
 | **Setup** | Next theme | Previous theme |
 | **Scale** | Opens / closes the [scale page](#keys-and-scales) | |
 
-Every other key (New, Duplicate, Delete, Browse, Mix, Device, Repeat…) does
-nothing yet, and its light is off: **a dark key is an unused key.**
+## The MPC's screens, clips and buttons
+
+| Key | Does | With Shift |
+|---|---|---|
+| **Browse** | [The MPC's Browser, worked from the Push](#browsing-files): move through files and folders, play one, load one. Browse again goes back to the screen the MPC showed before | |
+| **Mix** | Channel Mixer | Pad Mixer |
+| **Clip** | Clip Matrix | Grid (the clip's notes) |
+| **Device** | Track Edit (the track's instrument) | |
+| **Master** | The Main screen | |
+| **Add Track** | Opens a choice of track type on the six left buttons above the display, named on the display: **Drum, Keygroup, Plugin, MIDI, Audio, CV**. One press makes that track. Add Track again leaves without making one. **Plugin** goes on to [the plugin and its preset](#choosing-a-plugin-and-a-preset) | |
+| **Add Device** | On a plugin track: [choose its plugin, then the preset](#choosing-a-plugin-and-a-preset). On any other track: the MPC's **Sounds** button | On a plugin track: the presets straight away |
+| **New** | A new clip in the selected slot, if it is empty | A new scene that captures what is playing |
+| **Duplicate** | Copies the selected clip to the next empty slot below it | |
+| **Delete** | *Session:* hold it and press a pad to delete that pad's clip; the key is red while held. *Note mode:* the MPC's **Erase** | |
+| **Repeat** | The MPC's **Note Repeat**, for as long as it is held | |
+| **User** | The MPC's **16 Level** | |
+| **Swing** encoder | The MPC's swing, 1% a click. (On the [scale page](#keys-and-scales) it scrolls the scales) | |
+
+A screen key is bright while the MPC shows its screen. The "selected" slot is the one
+you last pressed, or chose with **Select** + pad or on the MPC. **Undo** takes back a
+new, copied or deleted clip.
+
+Repeat and User, and Delete in Note mode, are the MPC's own buttons: holding the
+key holds the MPC's button. They have no Shift layer.
+
+### Choosing a plugin and a preset
+
+**Add Track → Plugin** makes a plugin track and goes straight on; **Add Device** does the
+same for the plugin track you are on.
+
+1. **The plugin.** The MPC opens its own list of plugins on its screen, and the Push's
+   display shows the part of that list around the chosen row (it is the MPC's picture, so
+   it looks like the MPC, not like the theme). Turn the **Swing** encoder, any of the eight
+   encoders, or press the **Up / Down** arrows to move through it. The buttons above the
+   display are **Type** and **Maker** (the MPC's two ways of sorting the list), **Close**
+   (leave the track's plugin as it is) and **Select**.
+2. **The preset.** After Select the display lists the plugin's presets, the current one in
+   the middle. The same encoders and arrows step through them, and so do **Previous** and
+   **Next**; each one is loaded as you reach it, so you can play it at once. **Plugin**
+   goes back to the list of plugins, **Done** leaves.
+
+Add Track or Add Device again, Scale, or one of the screen keys leaves at any point (and
+closes the MPC's list).
+The script works the MPC's list the way a hand would (it touches the PLUGIN field on the
+MPC's Main screen and turns the MPC's data dial), so the MPC's screen changes to Main
+while you choose, and it will not start while another window is open on the MPC.
+
+### Browsing files
+
+**Browse** shows the MPC's Browser on the MPC and, on the Push's display, the part of its
+list around the chosen file or folder, as the MPC draws it (names and dates).
+
+| On the Push | Does |
+|---|---|
+| **Swing** encoder, the eight encoders, **Up / Down** | Move through the list |
+| **Open / Load** (upper button 8) | Opens the chosen folder, or loads the chosen file, as the MPC's OPEN / LOAD button does |
+| **Folder up** (upper button 1), **Left** arrow | Back to the folder above |
+| **Play** (upper button 2) | Plays the chosen sample |
+| **Close** (upper button 7), **Browse** again | Leaves, and the MPC goes back to the screen it showed before |
+
+Which place the Browser looks in (Places, Content, Expansions, the numbered shortcuts),
+the search and the file-type filters are chosen on the MPC's screen: the Push moves
+through whatever list is showing. If the MPC asks something when a file is loaded (a
+project, for instance), answer on the MPC: the Push presses nothing while a window is
+open there.
+
+**A dark key is an unused key.** Convert, Accent and Fixed Length have nothing behind
+them (MPC OS 3.10.1 gives a script no way to switch fixed-length recording; Accent was
+full velocity for a while and has been taken out for now). A key whose function
+your MPC OS doesn't offer is dark too, and the MPC's log names it (`push2: buttons:`).
 
 ## Themes and the play colour
 
@@ -275,6 +349,18 @@ the MPC doesn't need restarting.
 - **Lights are very dim.** Plug in the Push's power supply.
 - **Colours look odd in Ableton Live afterwards.** The script replaces part of the
   Push's colour palette. Switch the Push off and on before using it with Live.
+- **The keys play wrong notes: neighbouring pads the same, or a scale that isn't the one
+  chosen.** The display helper isn't running, so its keyboard isn't there, and the keys
+  are being played through the MPC's own pads instead. Those follow the MPC's **Pad
+  Perform** setting (its NOTES button) and are right only with Pad Perform on
+  **Chromatic**, Banks **Continuous**, starting from C1. Seen on the MPC XL (2026-12-10)
+  with Pad Perform on Notes, C Major: the Push's D minor had repeated and wrong notes.
+  Start the helper (run the installer again with `--no-restart`), then change the scale
+  or press Session and Note. The journal says which way the keys are played:
+  `push2: keys: played by the helper's keyboard` or `… through the MPC's pads`.
+- **The keys are silent.** Look for **Push 2 Keys** among the MPC's MIDI inputs
+  (Preferences, MIDI / Sync): it must be allowed to play tracks, and the track must take
+  its MIDI from all inputs or from that one.
 - **Clip pads don't blink or pulse.** The Push times these animations itself; they ran
   on the MPC XL as it was set up for testing. If yours stay steady, please report it
   with your MPC's Sync settings.
@@ -303,11 +389,41 @@ the MPC doesn't need restarting.
 - **No chord pads.** A layout where each pad plays a triad was tried and taken out: it
   needs one Push pad to play three of the MPC's pads at once, and the MPC doesn't sound
   them together. (The MPC's own Pad Perform chords are still there on its pads.)
-- **Nothing below C1 or above D♯7, and held pads don't light.** The Push sends fixed
-  notes for its pads and a device script can't change a note or play one itself. The keys
-  are made by choosing which of the MPC's 64 pads each Push pad plays, which limits them
-  to those pads' notes and hides the presses from the script.
+- **Nothing below C1 or above D♯7, and held pads don't light.** The keys are kept to
+  the notes the MPC's 64 pads can play, so that they are the same notes when the helper's
+  keyboard isn't there and the MPC's pads play them. The keyboard itself could go
+  further.
+- **The keys need the display helper.** A device script can't change a note or play one
+  itself, so the helper does it, as the MIDI keyboard "Push 2 Keys". Without the helper
+  the keys fall back on the MPC's pads and need the MPC's Pad Perform on Chromatic,
+  Continuous (see Troubleshooting). Not yet tried on the keyboard: whether the MPC's Note
+  Repeat (the Repeat key) repeats its notes as it does the pads'.
 - **Drum layout uses 16 pads**, the current bank, not all four banks at once.
-- **Unused keys.** Most of the Push's editing keys have no MPC action mapped yet.
+- **The MPC's screens, clips and buttons** (Browse, Mix, Clip, Device, Master, Add
+  Track, New, Duplicate, Delete, Repeat, User, Add Device, the Swing encoder) are
+  new and **only partly confirmed on an MPC**. Seen on the MPC XL (2026-12-10): Browse,
+  Mix, Device and Master change the screen, and Add Track's choice makes tracks. The rest
+  call functions that are there, but Akai's own scripts don't use them and nobody has
+  pressed the keys yet. Nothing deletes more than one clip; there is no key for deleting
+  a track or a scene.
+- **Choosing a plugin and a preset is new.** Each step was tried on the MPC XL
+  (2026-12-10) from a test console: making the track, opening the MPC's list, moving
+  through it, Select and Close, reading the preset names, and reading the MPC's screen for
+  the Push's display. Used once from the Push since (same day): a plugin track was
+  made, another plugin selected and its presets stepped through, as the MPC's log and
+  screen showed; what the Push's display looked like meanwhile has not been reported.
+  The picture of the list is found by where the MPC XL draws it under MPC OS 3.10.1:
+  on another MPC or OS the Push's display may say "The list is on the MPC's screen"
+  instead, and everything else still works. **Type** and **Maker** are taken to be the
+  MPC's F1 and F2, from where they are on its screen.
+- **Browsing files is new**, and done as the plugin list is: the script works the MPC's
+  own Browser and the display shows a part of the MPC's screen. Moving through the list,
+  opening a folder, going up, and reading the list off the screen were each tried on the
+  MPC XL (2026-12-10) from a test console. **Loading a file and Play have not been tried**,
+  and nobody has used the page from the Push yet. The Browser's places, search and
+  filters are not on the Push.
+- **Add Device chooses the track's instrument plugin only.** Nothing was found that puts
+  an insert effect on a track.
+- **Fixed Length, Convert and Accent do nothing.**
 - Only one clip window is drawn on the MPC's screen at a time. With an APC mini mk2
   connected as well, each has its own window, and the screen shows the one moved last.

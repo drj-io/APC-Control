@@ -10,7 +10,8 @@ import (
 type State struct {
 	Version   int      `json:"v"`
 	Alive     bool     `json:"alive"`    // false: the script is unloaded, show nothing
-	Page      string   `json:"page"`     // mix, or scale: the scale page is open
+	Page      string   `json:"page"`     // mix; scale: the scale page is open; menu: a choice is
+	Menu      *Menu    `json:"menu"`     // what is being chosen, while page is menu
 	Pads      string   `json:"pads"`     // clip, drum, keys
 	Row       string   `json:"row"`      // what the lower buttons do: select, mute, solo, stop
 	Encoders  string   `json:"encoders"` // volume, pan, send1..send4, qlink
@@ -20,12 +21,34 @@ type State struct {
 	Layout    string   `json:"layout"`   // the keys' layout: inkey, chromatic, piano
 	Rows      string   `json:"rows"`     // how far apart its rows are: fourths, thirds, sequential
 	Scale     *Scale   `json:"scale"`    // the keys' scale; nil from a script without scales
+	Play      *Play    `json:"play"`     // what the helper's keyboard plays for each pad (keys.go); nil: nothing
 	BPM       *float64 `json:"bpm"`
 	Playing   bool     `json:"playing"`
 	Recording bool     `json:"recording"`
 	Overdub   bool     `json:"overdub"`
 	Tracks    []*Track `json:"tracks"` // eight window columns; nil where there is no track
 	Values    []*Value `json:"values"` // what each encoder is on; nil where there is nothing
+}
+
+// Menu is a choice the script offers on the upper buttons (Add Track's track types). The
+// script names everything, so that a new menu needs nothing here.
+//
+// A menu with a list is drawn as a list page (render.go, listPage): the names the script gives
+// (List: a plugin's presets), or a part of the MPC's own screen (Mirror: the MPC's list of
+// plugins, whose names a script is not given; mirror.go).
+type Menu struct {
+	Title  string   `json:"title"`
+	Hint   string   `json:"hint"`   // how to leave it; on a list page, what the list is of (the track)
+	Items  []string `json:"items"`  // by upper button, left to right; "" (or null) for a button without one
+	Mirror string   `json:"mirror"` // the list on the MPC's screen to show: "plugins"
+	Side   []string `json:"side"`   // a list page's right margin, line by line: what turns the list
+	List   *List    `json:"list"`
+}
+
+// List is a few names of a longer list, around the chosen one.
+type List struct {
+	Rows []string `json:"rows"` // "" where the list has ended
+	At   int      `json:"at"`   // which of them is chosen, from 0
 }
 
 // Scale is the scale as the script knows it, so that the helper needs no list of its own.

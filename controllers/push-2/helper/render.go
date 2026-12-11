@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 // Where things are is the same in every theme; how they are drawn is the theme's (theme.go).
 //
 // While the scale page is open (the Scale button) the picture is of that instead: see scalePage.
+// While the script offers a choice (Add Track), it is of the choice: see menuPage and listPage.
 const (
 	columns     = 8
 	columnWidth = displayWidth / columns
@@ -184,7 +186,9 @@ func ground(t *Theme) *image.RGBA {
 // picture draws the state; named puts the theme's name across the middle (see banner).
 func picture(s *State, t *Theme, named bool) *image.RGBA {
 	p := &painter{ground(t), t, s}
-	if s.Page == "scale" && s.Scale != nil {
+	if s.Page == "menu" && s.Menu != nil {
+		p.menuPage()
+	} else if s.Page == "scale" && s.Scale != nil {
 		p.scalePage()
 	} else {
 		p.mixPage()
@@ -330,6 +334,77 @@ func (p *painter) scalePage() {
 	if t.Dividers {
 		fill(img, 0, topHeight, displayWidth, topHeight+1, t.Faint)
 		fill(img, 6*columnWidth, topHeight+7, 6*columnWidth+1, flagBottom+1, t.Faint)
+	}
+}
+
+// menuPage is the picture while a choice is open: each thing to choose over the upper button
+// that takes it, and across the middle what is being chosen and how to leave.
+func (p *painter) menuPage() {
+	t, m, img := p.t, p.s.Menu, p.img
+	label := t.label()
+	for col, item := range m.Items {
+		if col < columns && item != "" {
+			p.text(label, t.Text, col*columnWidth, columnWidth, label.baseline(4, 26), 8, item)
+		}
+	}
+	if m.List != nil || m.Mirror != "" {
+		p.listPage()
+		return
+	}
+	big := style{face(t.Bold, math.Max(t.ValueSize, t.ReadingSize)), t.Spacing, ""}
+	big.centred(img, t.Text, 0, displayWidth, big.baseline(52, 100), 24, m.Title)
+	small := t.small()
+	small.centred(img, t.Muted, 0, displayWidth, small.baseline(112, 136), 8, m.Hint)
+	if t.Dividers {
+		fill(img, 0, topHeight, displayWidth, topHeight+1, t.Faint)
+	}
+}
+
+// Where a list page has its list: between a margin on the left (what the list is of) and one
+// on the right (what turns it), under the names over the upper buttons.
+const (
+	listLeft, listRight = 150, 810
+	listTop, listBottom = 34, 158
+)
+
+// mirrorBand is the part of the MPC's screen to show on a list page with Mirror, already the
+// size of the list (mirror.go); nil while there is none. The helper's loop sets it.
+var mirrorBand *image.RGBA
+
+// listPage is menuPage's picture for a menu with a list: the list in the middle, with the
+// chosen name in the centre. The script's own names are drawn here; the MPC's list of plugins
+// is the MPC's own picture of it.
+func (p *painter) listPage() {
+	t, m, img := p.t, p.s.Menu, p.img
+	label, small := t.label(), t.small()
+	label.centred(img, t.Text, 0, listLeft, label.baseline(72, 94), 8, m.Title)
+	uncased(small).centred(img, t.Muted, 0, listLeft, small.baseline(98, 114), 8, m.Hint)
+	for i, line := range m.Side {
+		y := 78 + 16*i
+		small.centred(img, t.Muted, listRight, displayWidth-listRight, small.baseline(y, y+16), 8, line)
+	}
+	if t.Dividers {
+		fill(img, 0, topHeight, displayWidth, topHeight+1, t.Faint)
+	}
+	const width = listRight - listLeft
+	switch {
+	case m.List != nil && len(m.List.Rows) > 0:
+		names := uncased(label)
+		height := (listBottom - listTop) / len(m.List.Rows)
+		for i, name := range m.List.Rows {
+			y0 := listTop + i*height
+			y1 := y0 + height - 2
+			ink := t.Muted
+			if i == m.List.At {
+				p.block(listLeft, float64(y0), listRight, float64(y1), math.Min(t.Radius, 8), image.NewUniform(t.Accent))
+				ink = t.OnAccent
+			}
+			names.draw(img, ink, listLeft+14, names.baseline(y0, y1), names.fit(name, width-28))
+		}
+	case m.Mirror != "" && mirrorBand != nil:
+		draw.Draw(img, image.Rect(listLeft, listTop, listRight, listBottom), mirrorBand, image.Point{}, draw.Src)
+	case m.Mirror != "":
+		small.centred(img, t.Muted, listLeft, width, small.baseline(84, 108), 8, "The list is on the MPC's screen")
 	}
 }
 

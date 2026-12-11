@@ -21,7 +21,8 @@
 --     Session mode      launch the clip in the window (Select held: select it only)
 --     Note mode         drum layout (bottom-left 4x4 = the MPC's current pad bank) on a drum
 --                       track, otherwise keys in the chosen root, scale and layout (played
---                       through the MPC's virtual pads); Layout switches between the two
+--                       by the display helper's MIDI keyboard, "Push 2 Keys"; through the
+--                       MPC's virtual pads without it); Layout switches between the two
 --   scene buttons       CC 43 (top) ... 36 (bottom)   launch that row
 --   lower display row   CC 20-27    per track: select (default), or mute / solo / stop clips
 --                                   after pressing Mute / Solo / Stop Clip. Shift = record arm
@@ -39,7 +40,27 @@
 --                       (upper C G D A E B, lower F Bb Eb Ab Db Gb), button 7 the layout (upper)
 --                       and the row spacing (lower), button 8 the scale (upper = previous,
 --                       lower = next), and the Swing encoder (CC 15) scrolls the scales
---   Every other button is taken by the script and does nothing: its light is off.
+--   Mix 112 (Shift = pad mixer), Clip 113 (Shift = grid), Device 110, Master 28
+--                       the MPC's screens: channel mixer, clip matrix, track edit, main
+--   Browse 111          the MPC's Browser, worked from the Push: the display shows the files
+--                       around the chosen one, the Swing encoder and the arrows move through
+--                       them, the upper display row opens, loads and plays (see "Browse")
+--   Add Track 53        opens a choice of track type on the upper display row (Drum, Keygroup,
+--                       Plugin, MIDI, Audio, CV): one press makes that track. After Plugin: the
+--                       MPC's list of plugins, then the plugin's presets (see "Choosing a plugin")
+--   Add Device 52       on a plugin track: the list of plugins, then the presets (Shift = the
+--                       presets straight away). On any other track: the MPC's Sounds button
+--   New 87              a clip in the selected empty slot (Shift = a new scene that captures what
+--                       is playing)
+--   Duplicate 88        the selected clip, copied to the next empty slot below it
+--   Delete 118          Session: while it is held, a pad deletes its clip. Note mode: the MPC's
+--                       Erase button
+--   Fixed Length 90     fixed-length recording on / off
+--   Repeat 56, User 59  the MPC's own Note Repeat and 16 Level buttons
+--   Swing encoder 15    the MPC's swing (outside the scale page)
+--   A key is lit when it does something. Convert 35 and Accent 57 have nothing behind them,
+--   and a key above whose function this MPC doesn't offer has nothing either: taken by the
+--   script, light off (see "MPC keys").
 -----------------------------------------------------------------------------------------------
 
 local deviceName = "push2";   -- must match the file name; the MPC exposes the table push2
@@ -68,11 +89,6 @@ local CC = {
   device = 110, browse = 111, mix = 112, clip = 113,
   quantize = 116, doubleLoop = 117, delete = 118, undo = 119,
 };
-
--- Buttons that do nothing yet: routed to the script so they can't reach a track, lights off.
-local UNUSED = { CC.master, CC.convert, CC.addDevice, CC.addTrack, CC.repeatKey,
-                 CC.accent, CC.user, CC.new, CC.duplicate, CC.fixedLength, CC.device,
-                 CC.browse, CC.mix, CC.clip, CC.delete };
 
 -- Clip states (order confirmed by the stock MPK script).
 local S = { NoSlot = 0, Empty = 1, Ready = 2, WillPlay = 3, Playing = 4, WillStopPlaying = 5,
@@ -258,6 +274,7 @@ local REAPPLY_PALETTE = SYSEX_HEADER .. string.char(0x05);   -- makes lit LEDs t
 
 local shiftHeld, selectHeld = false, false;
 local loaded = false;         -- from a completed OnLoad set-up until teardown
+local actions = { held = false };   -- the keys with an MPC action (see "MPC keys"); held = Delete is down
 
 -- Pad mode: "clip" (Session button), or one of the Note-mode layouts: "drum" and "keys".
 -- In Note mode the layout follows the current track's type (drum or keys); the Layout button
@@ -266,11 +283,18 @@ local padMode = "clip";
 local layoutOverride = nil;
 local LAYOUT_NEXT = { keys = "drum", drum = "keys" };
 
--- Keys. The Push's pads send fixed notes and a script can't change a note, but it can choose
--- which of the MPC's 64 "virtual pads" a pad plays, and on a keyed track those play the notes
--- 36-99 (C1-D#7), one each. So each pad is mapped to the virtual pad of the note it should
--- sound, and a layout is a table from pad to note (see "Keys and scales"). Pads whose note is
--- outside 36-99 are dark and silent.
+-- Keys. The Push's pads send fixed notes and a script can't change a note. A layout is a table
+-- from pad to note (see "Keys and scales"), and the notes are played one of two ways:
+--   the helper's keyboard  the display helper is also a MIDI keyboard on the MPC ("Push 2
+--            Keys", helper/keys.go). It hears the Push's pads itself and plays each pad's note
+--            from the table the script gives it with the display state; the script keeps the
+--            pads to itself so that the MPC plays nothing of its own. This is the way used
+--            whenever the helper says it is there (keys.keyboard).
+--   the MPC's pads  without the helper: each pad is mapped to one of the MPC's 64 "virtual
+--            pads". Those play the notes 36-99 (C1-D#7), one each, only while the MPC's Pad
+--            Perform is Chromatic and Continuous from C1: in any other setting the keys play
+--            wrong notes.
+-- Pads whose note is outside 36-99 are dark and silent either way.
 local POOL_LOW, POOL_HIGH = 36, 99;
 local DRUM_PADS = 16;
 local function drumPadNote(i) return PAD_BASE + (i % 4) + (i // 4) * cols; end   -- bottom-left 4x4
@@ -374,7 +398,8 @@ local function truthy(v) return not (v == nil or v == false or v == 0); end
 
 -- Every note and CC the script takes, on channel 0 (MIDI channel 1): OnLoad routes them to the
 -- script, teardown routes them back. Tap Tempo is not here: it is mapped straight to the MPC's
--- own Tap Tempo control.
+-- own Tap Tempo control. Nor are Repeat, User and Delete: `actions` routes those,
+-- straight to one of the MPC's controls where it can.
 local surfaceNotes, surfaceCCs = {}, {};
 for note = PAD_BASE, PAD_BASE + PADS - 1 do surfaceNotes[#surfaceNotes + 1] = note; end
 for _, note in ipairs(TOUCH_NOTES) do surfaceNotes[#surfaceNotes + 1] = note; end
@@ -387,10 +412,12 @@ end
 for _, cc in ipairs({ CC.metronome, CC.tempo, CC.swing, CC.stopClip, CC.setup, CC.scale, CC.layout, CC.left, CC.right,
                       CC.up, CC.down, CC.select, CC.shift, CC.note, CC.session, CC.octaveDown,
                       CC.octaveUp, CC.mute, CC.solo, CC.pageLeft, CC.pageRight, CC.masterEncoder,
-                      CC.play, CC.record, CC.automate, CC.quantize, CC.doubleLoop, CC.undo }) do
+                      CC.play, CC.record, CC.automate, CC.quantize, CC.doubleLoop, CC.undo,
+                      -- the MPC keys (see that section), and Convert and Accent, which do nothing
+                      CC.master, CC.convert, CC.accent, CC.addDevice, CC.addTrack, CC.new, CC.duplicate,
+                      CC.fixedLength, CC.device, CC.browse, CC.mix, CC.clip }) do
   surfaceCCs[#surfaceCCs + 1] = cc;
 end
-for _, cc in ipairs(UNUSED) do surfaceCCs[#surfaceCCs + 1] = cc; end
 
 local TAP_TEMPO_CONTROL = "Tap Tempo";   -- the MPC's name for its control (as in mpkMiniMkIV.lua)
 
@@ -407,6 +434,7 @@ local function routeSurface(toScript)
     if toScript then surface.AddCCToControl(0, CC.tapTempo, TAP_TEMPO_CONTROL);
     else surface.RemoveCCToControl(0, CC.tapTempo); end
   end);
+  actions.route(toScript);
 end
 
 -----------------------------------------------------------------------------------------------
@@ -638,6 +666,26 @@ do
     return scale.label, table.concat(scale, ","),
            SCALES[(keys.scale - 2) % #SCALES + 1].label, SCALES[keys.scale % #SCALES + 1].label;
   end
+
+  -- Whether the helper's keyboard is there to play the keys. While it listens to the Push, the
+  -- helper writes the time into a file in the MPC's memory-only /tmp every two seconds, as Lua,
+  -- because loadfile is the one way a script can read a file. The time is timer.Now()'s: the
+  -- low 32 bits of the milliseconds since 1970.
+  local KEYBOARD_FILE, KEYBOARD_FRESH_MS = "/tmp/push2-keys.lua", 6000;
+  keys.KEYBOARD_CHECK_MS = 3000;
+  function keys.clock()
+    local ok, now = pcall(function() return math.tointeger(push2.timer.Now()); end);
+    return ok and now or nil;
+  end
+  function keys.keyboard()
+    local ok, chunk = pcall(loadfile, KEYBOARD_FILE, "t", {});
+    if not ok or type(chunk) ~= "function" then return false; end
+    local read, stamp = pcall(chunk);
+    stamp = read and math.tointeger(stamp) or nil;
+    local now = keys.clock();
+    if not (stamp and now) then return false; end
+    return (now - stamp) & 0xFFFFFFFF < KEYBOARD_FRESH_MS;
+  end
 end
 
 local function refreshPads()
@@ -706,6 +754,10 @@ end
 
 local function updateTrackButtons()
   markDisplay("tracks");
+  if actions.menu then             -- a menu takes both rows; its choices are on the upper one
+    for col = 0, cols - 1 do buttonLed(CC.lower + col, C.off); end
+    return;
+  end
   if keys.page then
     for col = 0, cols - 1 do buttonLed(CC.lower + col, scaleButtonColour("lower", col)); end
     return;
@@ -732,6 +784,10 @@ end
 -- target). With the scale page open, its buttons.
 local function updateEncoderButtons()
   markDisplay("status");
+  if actions.menu then
+    for col = 0, cols - 1 do buttonLed(CC.upper + col, actions.menu.items[col + 1] and C.grey or C.off); end
+    return;
+  end
   if keys.page then
     for col = 0, cols - 1 do buttonLed(CC.upper + col, scaleButtonColour("upper", col)); end
     return;
@@ -828,7 +884,7 @@ local function refreshButtons()
   updatePlay(); updateRecord(); updateMetronome(); updateQuantize(); updateLoop(); updateAutomate();
   updateNavigation();
   for _, cc in ipairs(STATIC_GREY) do buttonLed(cc, C.grey); end
-  for _, cc in ipairs(UNUSED) do buttonLed(cc, C.off); end
+  actions.refresh();
 end
 
 local function refreshAll()
@@ -1015,6 +1071,7 @@ local function registerListeners()
   listen("quantiser.Enabled", function() return mpc.sequencer.quantiser.Enabled; end, updateQuantize);
   listen("Loop", function() return mpc.sequencer.Loop; end, updateLoop);
   listen("GlobalAutomationFilterType", function() return mpc.project.GlobalAutomationFilterType; end, updateAutomate);
+  actions.listen();
 end
 
 -----------------------------------------------------------------------------------------------
@@ -1136,9 +1193,11 @@ end
 -- undoes the one before it.
 --   clip  all 64 pads -> the script
 --   drum  the bottom-left 16 -> the MPC's current pad bank; the rest stay on the script (inert)
---   keys  each pad -> the MPC virtual pad of its note (several pads can share a virtual
---         pad, but a pad plays only one); pads without a note in range stay on the
---         script (inert). Must be undone with the same root, scale, layout, rows and octave.
+--   keys  with the helper's keyboard: all 64 stay on the script (inert), and the helper
+--         plays them (keys.route is "keyboard"). Without it ("pads"): each pad -> the MPC
+--         virtual pad of its note (several pads can share a virtual pad, but a pad plays only
+--         one); pads without a note in range stay on the script. Must be undone with the same
+--         root, scale, layout, rows and octave.
 local function routePads(mode, on)
   local m = push2.mappings;
   if mode == "drum" then
@@ -1153,9 +1212,21 @@ local function routePads(mode, on)
       end
     end
   elseif mode == "keys" then
+    if on then
+      keys.route, keys.checked = keys.keyboard() and "keyboard" or "pads", keys.clock() or 0;
+      if keys.route ~= keys.routeSaid then
+        keys.routeSaid = keys.route;
+        log(keys.route == "keyboard" and "keys: played by the helper's keyboard (Push 2 Keys)"
+            or "keys: played through the MPC's pads, because the helper's keyboard isn't there; "
+               .. "they are right only while the MPC's Pad Perform is Chromatic, Continuous, from C1");
+      end
+    end
+    local route = keys.route;
+    if not on then keys.route = nil; end
+    markDisplay("status");         -- the helper is told what to play, or to stop
     for i = 0, PADS - 1 do
       local pad, note = PAD_BASE + i, keys.note(i);
-      if note then
+      if note and route == "pads" then
         if on then
           try("RemoveNoteToScript(keys)", function() m.script.RemoveNoteToScript(0, pad); end);
           -- If the MPC refuses, take the pad back: unmapped, it would sound its own fixed note.
@@ -1187,6 +1258,7 @@ setPadMode = function(mode)
   leavePadMode();
   routePads(mode, true);
   padMode = mode;
+  actions.padModeChanged();      -- Delete is the script's in Session, the MPC's Erase in Note mode
   if mode == "drum" then registerDrumListeners(); end
   log("pad mode: " .. mode);
   feedback(padModeLabel(mode));
@@ -1248,6 +1320,19 @@ function keys.apply(change, what)
   feedback(what and keys.label() or ("keys from " .. keys.noteName(keys.base())));
 end
 
+-- A pad was pressed while the helper's keyboard plays the keys. Now and then, see that the
+-- keyboard is still there: if the helper has stopped, the pads go to the MPC's pads instead,
+-- which is better than silence.
+function keys.pressed()
+  if keys.route ~= "keyboard" then return; end
+  local now = keys.clock() or 0;
+  if (now - keys.checked) & 0xFFFFFFFF < keys.KEYBOARD_CHECK_MS then return; end
+  keys.checked = now;
+  if keys.keyboard() then return; end
+  routePads("keys", false);
+  routePads("keys", true);
+end
+
 -- Octave up or down, where the layout can go.
 function keys.shift(delta)
   if not keys.canShift(delta) then return; end
@@ -1293,8 +1378,10 @@ local function changeBank(delta)
 end
 
 local function handlePad(note)
-  if padMode ~= "clip" then return; end   -- Note mode: a pad that still reaches the script is inert
+  if padMode == "keys" then keys.pressed(); return; end   -- the helper's keyboard plays it, not the script
+  if padMode ~= "clip" then return; end   -- drum pads: a pad that still reaches the script is inert
   local col, row = padPosition(note);
+  if actions.held then actions.deleteClip(col, row); return; end   -- Delete + pad: not a launch
   local a = aperture();
   a.SelectClip(col, row);          -- always, as the stock MPK script does, so edit views follow
   if not selectHeld then a.TriggerClip(col, row); end
@@ -1447,10 +1534,11 @@ do
   end
 end
 
--- What a button press does (CC -> function). Releases are ignored, except Shift and Select.
+-- What a button press does (CC -> function). Releases are ignored, except Shift, Select,
+-- Delete and the keys that hold one of the MPC's buttons. The MPC keys add theirs below.
 local PRESS = {
   [CC.setup] = function() stepTheme(shiftHeld and -1 or 1); end,
-  [CC.scale] = function() keys.setPage(not keys.page); end,
+  [CC.scale] = function() actions.setMenu(nil); keys.setPage(not keys.page); end,
   [CC.play] = function()
     try("play", function()
       if shiftHeld then mpc.sequencer.TogglePlayStart(); else mpc.sequencer.TogglePlay(); end
@@ -1504,6 +1592,758 @@ local PRESS = {
 };
 
 -----------------------------------------------------------------------------------------------
+-- MPC keys: keys that stand for something of the MPC's (a screen, a clip, a track, a button)
+-----------------------------------------------------------------------------------------------
+
+-- What these keys call is named in the MPC program's own help text, but Akai's scripts don't use
+-- it and an MPC OS may not offer all of it. So everything is looked for each time the Push is
+-- found: a key whose function is there is lit, a key without one stays dark, and the journal
+-- says which ("push2: buttons: ...").
+-- (A function of its own, run once, and everything it makes a field of `actions`: to Lua the
+-- rest of this file is one function, which may have 200 local variables, and this section has
+-- some thirty. Lua 5.4, which the MPC runs, counts them more strictly than Lua 5.5 does.)
+local function defineActions()
+  local said = {};      -- what was last logged under each heading, so a replug logs nothing new
+  local function note(heading, text)
+    if said[heading] ~= text then said[heading] = text; log("buttons: " .. heading .. " " .. text); end
+  end
+
+  -- mpc.a.b.c, or nil where a step is missing or raises.
+  local function lookup(...)
+    local names = { ... };
+    local ok, value = pcall(function()
+      local v = mpc;
+      for _, name in ipairs(names) do
+        v = v[name];
+        if v == nil then return nil; end
+      end
+      return v;
+    end);
+    if ok then return value; end
+    return nil;
+  end
+  local function fn(...)
+    local f = lookup(...);
+    return type(f) == "function" and f or nil;
+  end
+
+  -- The MPC's screens. RequestModeChange takes the MPC's own name for a screen, which is also
+  -- what CurrentMode reads ("Main Mode"). The MPC gives a script no list of the names, so each
+  -- screen has the names it might go by, likeliest first: a press asks for each in turn until
+  -- the MPC shows it, and the name that worked is the only one asked for from then on.
+  -- (MPC XL, OS 3.10.1: "Browser", "Main Mode", "Track Mixer" and "Track Edit" were taken;
+  -- "Channel Mixer" was not.)
+  local MODES = {
+    browser = { "Browser" },
+    mixer = { "Track Mixer", "Channel Mixer", "Mixer" },
+    padMixer = { "Pad Mixer", "PadMixer" },
+    matrix = { "Clip Matrix", "Matrix", "ClipMatrix" },
+    grid = { "Grid View", "Grid" },
+    trackEdit = { "Track Edit", "Program Edit" },
+    main = { "Main Mode" },
+  };
+  local modeNames = {};   -- "mixer" -> the name the MPC was seen to show for it
+  local function plain(s) return (tostring(s):lower():gsub("[^%w]", "")); end
+  -- The name of the screen the MPC shows now, or nil if it doesn't say.
+  local function currentMode()
+    local ok, v = pcall(function() return mpc.engineMode.CurrentMode.value; end);
+    if ok and v ~= nil then return tostring(v); end
+    return nil;
+  end
+  -- Is `current` (a name from the MPC) this screen? If so, that is its name from now on.
+  local function isMode(mode, current)
+    if current == nil then return false; end
+    for _, candidate in ipairs(MODES[mode]) do
+      if plain(candidate) == plain(current) then modeNames[mode] = current; return true; end
+    end
+    return false;
+  end
+  local function showMode(mode, keyName)
+    local request = fn("engineMode", "RequestModeChange");
+    if not request then return; end
+    for _, candidate in ipairs(modeNames[mode] and { modeNames[mode] } or MODES[mode]) do
+      local ok, err = pcall(request, candidate);
+      local now = currentMode();
+      note(keyName .. ': asked for "' .. candidate .. '":',
+           (ok and "" or "raised " .. tostring(err) .. "; ") .. "the MPC shows " .. tostring(now));
+      if ok and isMode(mode, now) then return; end
+    end
+  end
+  local function modeKey(cc, name, mode, shiftMode)
+    return {
+      cc = cc, name = name,
+      ready = function() return fn("engineMode", "RequestModeChange") ~= nil; end,
+      press = function()
+        actions.setMenu(nil);            -- a menu belongs to the screen it was opened on
+        showMode((shiftHeld and shiftMode) or mode, name);
+      end,
+      lit = function(current)
+        return isMode(mode, current) or (shiftMode ~= nil and isMode(shiftMode, current));
+      end,
+    };
+  end
+
+  -- The clip slot selected on the MPC (matrix column and row), or nil.
+  local function selectedSlot()
+    local col, row = mpc.clipMatrix.GetSelectedClipColumn(), mpc.clipMatrix.GetSelectedClipRow();
+    if type(col) ~= "number" or type(row) ~= "number" or col < 0 or row < 0 then return nil; end
+    return col, row;
+  end
+  local function hasClip(col, row) return truthy(mpc.clipMatrix.HasClip(col, row)); end
+  local function slotFunctions()
+    return fn("clipMatrix", "GetSelectedClipColumn") and fn("clipMatrix", "GetSelectedClipRow")
+       and fn("clipMatrix", "HasClip") and true or false;
+  end
+
+  -- A menu: a choice on the upper buttons, named on the display, while both rows of buttons are
+  -- its own. actions.menu = { title =, hint =, items = { [1..8] = { label =, run = } } }, or nil.
+  -- An item with stay = true leaves the menu open. A menu may also have:
+  --   turn(steps)   the Swing encoder, the Up and Down arrows and the eight encoders step through
+  --                 something of its own
+  --   mirror        the display shows that part of the MPC's own screen (the helper knows where
+  --                 it is by this name)
+  --   list()        the display shows these names as a list: returns them, and which is chosen
+  --   side          lines for the display's right margin
+  --   quiet         nothing is said on the MPC's screen when it opens
+  --   back()        the Left arrow
+  --   left()        called when the menu closes or another takes its place
+  local SMOOTH = 8;       -- steps of one of the eight encoders (they have no clicks) to one step
+  local turned = 0;       -- what those encoders have turned towards the next step
+  function actions.setMenu(menu)
+    local old = actions.menu;
+    if menu == old then return; end
+    if menu and keys.page then keys.setPage(false); end
+    actions.menu, turned = menu, 0;
+    if old and old.left then old.left(); end
+    if menu and not menu.quiet then feedback(menu.title .. ": the buttons above the display"); end
+    updateTrackButtons();
+    updateEncoderButtons();
+    actions.refresh();
+  end
+  function actions.choose(i)
+    local item = actions.menu and actions.menu.items[i];
+    if not item then return; end
+    if not item.stay then actions.setMenu(nil); end
+    item.run();
+  end
+  -- An encoder or an arrow, while a menu with something to step through is open. `smooth`: one
+  -- of the eight encoders. False if no such menu is open (the encoder then does what it does).
+  function actions.turn(steps, smooth)
+    local menu = actions.menu;
+    if not (menu and menu.turn) then return false; end
+    if smooth then
+      turned = turned + steps;
+      steps = turned >= 0 and turned // SMOOTH or -((-turned) // SMOOTH);
+      turned = turned - steps * SMOOTH;
+    end
+    if steps ~= 0 then menu.turn(steps); end
+    return true;
+  end
+
+  -- Choosing a plugin, then a preset. The MPC gives a script no list of its plugins and no way
+  -- to set a track's plugin. What a script can do is work the MPC's own list, as a hand would
+  -- (seen on the MPC XL, OS 3.10.1, 2026-12-10):
+  --   1. show the Main screen, touch the PLUGIN field of the current (plugin) track, and press
+  --      the data dial: the MPC opens its list, and CurrentPopup reads "New Plugin" a moment
+  --      later
+  --   2. turn the data dial to move through the list; F5 is SELECT, F4 is CLOSE, F1 and F2 are
+  --      TYPE and MANUFACTURER
+  -- The names are on the MPC's screen only, so the display helper shows that part of the screen
+  -- on the Push (menu.mirror). The presets of the track's plugin, on the other hand, the MPC
+  -- does give by number, so those are a list of the script's own.
+  -- Each of the MPC's buttons means something else on another screen (F5 is MUTE on the Main
+  -- screen), so nothing is pressed or turned unless the MPC says its list is the one open.
+  local POPUP, NO_POPUP = "New Plugin", "No Popup";
+  local PLUGIN_FIELD_X, PLUGIN_FIELD_Y = 340, 484;   -- on the Main screen, of 1280 x 800
+  local POLL_MS, PRESET_POLL_MS, OPEN_WAIT_MS = 150, 300, 2500;
+  local PRESET_ROWS = 2;                             -- presets shown above and below the chosen one
+  local chooser = nil;   -- { key =, step = "opening" | "plugin" | "preset", menu =, since =, cancelled =, shown = }
+
+  local function popupName()
+    local ok, v = pcall(function() return mpc.engineMode.CurrentPopup.value; end);
+    if ok and v ~= nil then return tostring(v); end
+    return nil;
+  end
+  -- One of the MPC's buttons, only while its list of plugins is open.
+  local function listButton(id)
+    if popupName() ~= POPUP then return; end
+    try("the MPC's " .. id, function() mpc.controlSurface[id].Press(); end);
+  end
+  -- The current track, if it is a plugin track.
+  local function pluginTrack()
+    local ok, track = pcall(function()
+      local t = mpc.tracks.currentTrack;
+      return tostring(t.Type.value) == "Plugin" and t or nil;
+    end);
+    return ok and track or nil;
+  end
+  local function trackName()
+    local ok, name = pcall(function() return mpc.tracks.currentTrack.Name.value; end);
+    return ok and type(name) == "string" and name or "";
+  end
+
+  -- The names around the chosen preset, PRESET_ROWS each side, "" where the list has no more.
+  -- The MPC doesn't say how many presets there are: asked for a number past the end, it gives
+  -- the last name again.
+  local function presetRows()
+    local track = pluginTrack();
+    if not track then return nil; end
+    local ok, rows = pcall(function()
+      local index = math.tointeger(track.PluginPresetIndex.value);
+      if not index then return nil; end
+      local last = track.GetPluginPresetNamePreview(1000000);
+      local out, ended = {}, false;
+      for i = index - PRESET_ROWS, index + PRESET_ROWS do
+        local name = "";
+        if i >= 0 and not ended then
+          name = tostring(track.GetPluginPresetNamePreview(i) or "");
+          if i > index and name == last and out[#out] == last then name, ended = "", true; end
+        end
+        out[#out + 1] = name;
+      end
+      return out;
+    end);
+    return ok and rows or nil;
+  end
+  local function stepPreset(steps)
+    local track = pluginTrack();
+    if not track or steps == 0 then return; end
+    try("preset", function()
+      local step = steps > 0 and track.NextPluginPreset or track.PrevPluginPreset;
+      for _ = 1, math.min(math.abs(steps), 4) do step(); end
+    end);
+    markDisplay("status");
+  end
+
+  local function endChooser()
+    chooser = nil;
+    actions.setMenu(nil);
+  end
+  -- Show a page of the chooser. Leaving it any other way than by its own buttons (Scale, the
+  -- key again) closes the MPC's list too, if that is open.
+  local function chooserPage(step, menu)
+    menu.quiet = true;
+    menu.left = function()
+      local c = chooser;
+      if not c or c.menu ~= menu then return; end
+      chooser = nil;
+      if c.step ~= "preset" then listButton("fKey4"); end
+    end;
+    chooser.step, chooser.menu = step, menu;
+    actions.setMenu(menu);
+  end
+
+  local openPlugins;
+  local function showPresets()
+    local items = {
+      [1] = { label = "Previous", stay = true, run = function() stepPreset(-1); end },
+      [2] = { label = "Next", stay = true, run = function() stepPreset(1); end },
+      [8] = { label = "Done", run = function() end },
+    };
+    if actions.canChoose then
+      items[7] = { label = "Plugin", stay = true, run = function() openPlugins(); end };
+    end
+    chooser.shown = nil;
+    chooserPage("preset", { title = "Preset", hint = trackName(), side = { "Swing knob", "or arrows" },
+      turn = stepPreset, items = items,
+      list = function() return presetRows(), PRESET_ROWS; end });
+  end
+  -- Ask the MPC for its list of plugins, for the current track. False if it can't be asked.
+  openPlugins = function()
+    local key = chooser.key;
+    if not actions.canChoose then return false; end
+    if popupName() ~= NO_POPUP then
+      feedback(key .. ": close the window on the MPC first");
+      return false;
+    end
+    showMode("main", key);
+    if not isMode("main", currentMode()) then return false; end
+    local asked = try(key, function()
+      mpc.tui.MouseDown(PLUGIN_FIELD_X, PLUGIN_FIELD_Y);
+      mpc.tui.MouseUp(PLUGIN_FIELD_X, PLUGIN_FIELD_Y);
+      mpc.controlSurface.dataDial.Press();
+    end);
+    if not asked then return false; end
+    chooser.since, chooser.cancelled = push2.timer.Now(), false;
+    chooserPage("opening", { title = "Plugin", hint = trackName(), side = { "opening the", "MPC's list" }, items = {},
+                             turn = function() end });   -- nothing to turn yet, and not the swing either
+    return true;
+  end
+  local function showPlugins()
+    chooserPage("plugin", { title = "Plugin", hint = trackName(), side = { "Swing knob", "or arrows" },
+      mirror = "plugins",
+      turn = function(steps)
+        if popupName() ~= POPUP then return; end
+        try("dataDial.Twist", function() mpc.controlSurface.dataDial.Twist(steps); end);
+      end,
+      items = {
+        [1] = { label = "Type", stay = true, run = function() listButton("fKey1"); end },
+        [2] = { label = "Maker", stay = true, run = function() listButton("fKey2"); end },
+        [7] = { label = "Close", stay = true, run = function() chooser.cancelled = true; listButton("fKey4"); end },
+        [8] = { label = "Select", stay = true, run = function() listButton("fKey5"); end },
+      } });
+  end
+  -- For the current track: its plugin, then the preset (presetsOnly: the preset straight away).
+  local function startChooser(key, presetsOnly)
+    if not pluginTrack() then feedback(key .. ": not a plugin track"); return; end
+    chooser = { key = key };
+    if presetsOnly or not openPlugins() then showPresets(); end
+  end
+  -- From HandleTimer while the chooser is open: follows what the MPC shows. Returns how soon to
+  -- look again, or nil.
+  local function chooserTick()
+    local c = chooser;
+    if not c then return nil; end
+    if c.step == "preset" then
+      local rows = presetRows();
+      if not rows then endChooser(); return nil; end
+      local shown = table.concat(rows, "\n");
+      if shown ~= c.shown then c.shown = shown; markDisplay("status"); end
+      return PRESET_POLL_MS;
+    end
+    local now = popupName();
+    if c.step == "opening" then
+      if now == POPUP then showPlugins();
+      elseif push2.timer.Now() - c.since >= OPEN_WAIT_MS then
+        note("the list of plugins:", "the MPC didn't open it (it shows " .. tostring(now) .. ")");
+        showPresets();
+      end
+    elseif now ~= POPUP then            -- the list has closed: something was selected, or not
+      if c.cancelled then endChooser(); else showPresets(); end
+    end
+    return chooser and POLL_MS or nil;
+  end
+  -- Browse: the MPC's Browser, worked in the same way, with its list of files on the display
+  -- (menu.mirror = "files"). In the Browser (MPC XL, OS 3.10.1, 2026-12-10) the data dial moves
+  -- through the files, F6 is OPEN on a folder and LOAD on a file, F2 plays the chosen file,
+  -- cursor left goes up a folder and cursor right opens one. Again nothing is pressed unless
+  -- the MPC says the Browser is what it shows, with no window over it.
+  local browsing = nil;   -- { menu =, from = the screen the MPC showed before, if not the Browser }
+  local function inBrowser() return isMode("browser", currentMode()) and popupName() == NO_POPUP; end
+  local function browserButton(id)
+    if not inBrowser() then return; end
+    try("the MPC's " .. id, function() mpc.controlSurface[id].Press(); end);
+  end
+  -- By Close or the Browse key: the MPC goes back to the screen it showed before.
+  local function leaveBrowser()
+    local b = browsing;
+    actions.setMenu(nil);
+    if b and b.from and isMode("browser", currentMode()) then pcall(mpc.engineMode.RequestModeChange, b.from); end
+  end
+  local function showBrowser()
+    local from = currentMode();
+    if isMode("browser", from) then from = nil; end
+    showMode("browser", "Browse");
+    if not (actions.canBrowse and isMode("browser", currentMode())) then return; end
+    local menu;
+    menu = { title = "Browser", hint = "", quiet = true, mirror = "files", side = { "Swing knob", "or arrows" },
+      turn = function(steps)
+        if inBrowser() then try("dataDial.Twist", function() mpc.controlSurface.dataDial.Twist(steps); end); end
+      end,
+      back = function() browserButton("cursorLeft"); end,         -- the Left arrow
+      items = {
+        [1] = { label = "Folder up", stay = true, run = function() browserButton("cursorLeft"); end },
+        [2] = { label = "Play", stay = true, run = function() browserButton("fKey2"); end },
+        [7] = { label = "Close", stay = true, run = leaveBrowser },
+        [8] = { label = "Open / Load", stay = true, run = function() browserButton("fKey6"); end },
+      },
+      left = function() if browsing and browsing.menu == menu then browsing = nil; end end };
+    browsing = { menu = menu, from = from };
+    actions.setMenu(menu);
+  end
+  -- From HandleTimer while the page is open: it closes when the MPC shows another screen.
+  local function browserTick()
+    if not browsing then return nil; end
+    if not isMode("browser", currentMode()) then actions.setMenu(nil); return nil; end
+    return PRESET_POLL_MS;
+  end
+
+  function actions.reset()
+    chooser, browsing, actions.menu, turned = nil, nil, nil, 0;
+  end
+
+  -- Add Track: the kinds of track this MPC can make, in the MPC's own order.
+  local TRACK_TYPES = { { "Drum", "CreateDrumTrack" }, { "Keygroup", "CreateKeygroupTrack" },
+                        { "Plugin", "CreatePluginTrack" }, { "MIDI", "CreateMidiTrack" },
+                        { "Audio", "CreateAudioTrack" }, { "CV", "CreateCVTrack" } };
+  local function trackMenu()
+    local items, any = {}, false;
+    for i, kind in ipairs(TRACK_TYPES) do
+      local create = fn("clipMatrix", kind[2]);
+      if create then
+        any = true;
+        items[i] = { label = kind[1], run = function()
+          if not try("Add Track", function() create(); end) then return; end
+          -- A plugin track: on to its plugin and preset (nothing over the MPC's screen first).
+          if kind[1] == "Plugin" and pluginTrack() then startChooser("Add Track");
+          else feedback("new " .. kind[1] .. " track"); end
+        end };
+      end
+    end
+    return any and { title = "Add track", hint = "Add Track again to leave", items = items } or nil;
+  end
+
+  local KEYS = {
+    { cc = CC.browse, name = "Browse",
+      ready = function() return fn("engineMode", "RequestModeChange") ~= nil; end,
+      press = function()
+        if browsing then leaveBrowser();
+        elseif actions.menu then actions.setMenu(nil);   -- another page first (and the MPC's list with it)
+        else showBrowser(); end
+      end,
+      lit = function(current) return isMode("browser", current); end },
+    modeKey(CC.mix, "Mix", "mixer", "padMixer"),
+    modeKey(CC.clip, "Clip", "matrix", "grid"),
+    modeKey(CC.device, "Device", "trackEdit"),
+    modeKey(CC.master, "Master", "main"),
+    { cc = CC.addTrack, name = "Add Track",
+      ready = function() actions.trackMenu = trackMenu(); return actions.trackMenu ~= nil; end,
+      press = function() actions.setMenu(actions.menu == nil and actions.trackMenu or nil); end,
+      lit = function()
+        return actions.menu ~= nil and (actions.menu == actions.trackMenu or (chooser ~= nil and chooser.key == "Add Track"));
+      end },
+    { cc = CC.addDevice, name = "Add Device",
+      ready = function() return actions.canChoose or fn("controlSurface", "sounds", "Press") ~= nil; end,
+      press = function()
+        if actions.menu then actions.setMenu(nil);
+        elseif pluginTrack() then startChooser("Add Device", shiftHeld);
+        else
+          local sounds = fn("controlSurface", "sounds", "Press");
+          if sounds then try("Add Device", sounds); else feedback("Add Device: not a plugin track"); end
+        end
+      end,
+      lit = function() return chooser ~= nil and chooser.key == "Add Device"; end },
+    { cc = CC.new, name = "New",
+      ready = function() return slotFunctions() and fn("clipMatrix", "CreateClip") ~= nil; end,
+      press = function()
+        try("New", function()
+          local col, row = selectedSlot();
+          if shiftHeld then
+            -- A scene that captures what is playing. The help text names no parameters; if the
+            -- MPC wants a row, it gets the selected one.
+            local insert = fn("clipMatrix", "InsertRowAndCapture");
+            if insert and not pcall(insert) then insert(row or 0); end
+            return;
+          end
+          if not col then feedback("New: select an empty slot first"); return; end
+          if hasClip(col, row) then feedback("New: that slot has a clip"); return; end
+          mpc.clipMatrix.CreateClip(col, row);
+        end);
+      end },
+    { cc = CC.duplicate, name = "Duplicate",
+      ready = function() return slotFunctions() and fn("clipMatrix", "CopyClip") ~= nil; end,
+      press = function()
+        try("Duplicate", function()
+          local col, row = selectedSlot();
+          if not col or not hasClip(col, row) then feedback("Duplicate: select a clip first"); return; end
+          -- To the first empty slot below, in the same track.
+          local ok, total = pcall(function() return aperture().GetGlobalRows(); end);
+          local last = (ok and type(total) == "number") and total - 1 or row + 1;
+          for to = row + 1, last do
+            if not hasClip(col, to) then mpc.clipMatrix.CopyClip(col, row, col, to); return; end
+          end
+          feedback("Duplicate: no empty slot below");
+        end);
+      end },
+    { cc = CC.fixedLength, name = "Fixed Length",
+      ready = function() return actions.fixed ~= nil; end,
+      press = function() toggle("Fixed Length", function() return actions.fixed; end); end,
+      lit = function() return truthy(actions.fixed.value); end },
+  };
+
+  -- Keys that are one of the MPC's own buttons. Two ways, the first that this MPC has:
+  --   a control name   the CC is mapped straight to the MPC's control of that name, as Tap Tempo
+  --                    is. The MPC then handles the key itself, held or tapped, and the script
+  --                    never sees it. (IsControlMapped is true for a name the MPC knows once a
+  --                    CC is mapped to it, false for a name it doesn't know.)
+  --   a button object  mpc.controlSurface.<id>, with Hold() and Release(). The key stays the
+  --                    script's, which holds the MPC's button for as long as the key is down.
+  local CONTROLS = {
+    { cc = CC.repeatKey, name = "Repeat", button = "noteRepeat", controls = {} },
+    { cc = CC.user, name = "User", button = "sixteenLevel", controls = { "Sixteen Level" } },
+    -- Delete is the MPC's Erase in Note mode only. In Session it is the script's (setHeld).
+    { cc = CC.delete, name = "Delete in Note mode", button = "erase", controls = { "Erase" } },
+  };
+  local DELETE = CONTROLS[#CONTROLS];
+  local byCC = {};
+  actions.ccs = {};                      -- the CCs routed here, for OnUnload
+  for _, k in ipairs(CONTROLS) do byCC[k.cc] = k; actions.ccs[#actions.ccs + 1] = k.cc; end
+
+  local routed = {};   -- CC -> "script" | "control"
+  local function unroute(cc)
+    if routed[cc] == "control" then
+      try("RemoveCCToControl", function() push2.mappings.controlSurface.RemoveCCToControl(0, cc); end);
+    elseif routed[cc] == "script" then
+      push2.mappings.script.RemoveCCToScript(0, cc);
+    end
+    routed[cc] = nil;
+  end
+  local function toScript(cc)
+    push2.mappings.script.AddCCToScript(0, cc);
+    routed[cc] = "script";
+  end
+  -- Maps the CC to the first of the names that the MPC then reports as mapped; returns it, or nil.
+  local function toControl(cc, candidates)
+    local surface = push2.mappings.controlSurface;
+    for _, name in ipairs(candidates) do
+      if pcall(surface.AddCCToControl, 0, cc, name) then
+        local asked, mapped = pcall(function() return surface.IsControlMapped(name); end);
+        if asked and truthy(mapped) then routed[cc] = "control"; return name; end
+        pcall(surface.RemoveCCToControl, 0, cc);
+      end
+    end
+    return nil;
+  end
+
+  local function letGo(k)
+    if k.down then k.down = false; try(k.name, k.object.release); end
+  end
+  local function unassign(k)
+    letGo(k);
+    unroute(k.cc);
+    k.how, k.object = nil, nil;
+  end
+  -- Hand the key to the MPC: k.how is "control" or "object", or nil for a key that stays dark.
+  local function assign(k)
+    unassign(k);
+    local name = toControl(k.cc, k.controls);
+    if name then
+      k.how = "control";
+      note(k.name, "is the MPC's " .. name .. " (the MPC handles the key)");
+      return;
+    end
+    toScript(k.cc);                      -- the script's, so that it can't reach a track
+    local hold, release = fn("controlSurface", k.button, "Hold"), fn("controlSurface", k.button, "Release");
+    if hold and release then
+      k.how, k.object = "object", { hold = hold, release = release };
+      note(k.name, "is the MPC's " .. k.button .. " button (the script holds it)");
+    else
+      note(k.name, "stays dark: this MPC has no control and no button for it");
+    end
+  end
+  local function keyLed(k)
+    buttonLed(k.cc, (k.down and C.white) or (k.how and C.grey) or C.off);
+  end
+  local function deleteLed()
+    if padMode ~= "clip" then keyLed(DELETE);
+    elseif actions.canDelete then buttonLed(CC.delete, actions.held and C.red or C.grey);
+    else buttonLed(CC.delete, C.off); end
+  end
+  -- Delete: in Session the script's (hold it and press a pad); in Note mode the MPC's Erase.
+  local function routeDelete()
+    actions.held = false;
+    if padMode == "clip" then unassign(DELETE); toScript(CC.delete);
+    else assign(DELETE); end
+  end
+
+  -- What this MPC offers. Before the keys are routed and lit.
+  function actions.resolve()
+    actions.fixed = lookup("sequencer", "recorderProperties", "FixedLengthRecording");
+    actions.getSwing = fn("sequencer", "quantiser", "GetSwing");
+    actions.setSwing = fn("sequencer", "quantiser", "SetSwing");
+    actions.canDelete = fn("clipMatrix", "DeleteClip") ~= nil;
+    -- Everything the list of plugins is worked with (see "Choosing a plugin").
+    actions.canChoose = (fn("tui", "MouseDown") and fn("tui", "MouseUp") and fn("engineMode", "RequestModeChange")
+      and fn("controlSurface", "dataDial", "Press") and fn("controlSurface", "dataDial", "Twist")
+      and fn("controlSurface", "fKey4", "Press") and fn("controlSurface", "fKey5", "Press")
+      and lookup("engineMode", "CurrentPopup") ~= nil) and true or false;
+    actions.canBrowse = (fn("controlSurface", "dataDial", "Twist") and fn("controlSurface", "fKey2", "Press")
+      and fn("controlSurface", "fKey6", "Press") and fn("controlSurface", "cursorLeft", "Press")
+      and lookup("engineMode", "CurrentPopup") ~= nil) and true or false;
+    local dark = {};
+    for _, k in ipairs(KEYS) do
+      k.ok = k.ready() and true or false;
+      if not k.ok then dark[#dark + 1] = k.name; end
+    end
+    if not actions.canDelete then dark[#dark + 1] = "Delete"; end
+    if not (actions.getSwing and actions.setSwing) then dark[#dark + 1] = "the Swing encoder"; end
+    note("without a function on this MPC:", #dark > 0 and table.concat(dark, ", ") or "none");
+  end
+
+  function actions.route(on)
+    for _, k in ipairs(CONTROLS) do
+      if not on then unassign(k);
+      elseif k == DELETE then routeDelete();
+      else assign(k); end
+    end
+    if not on then actions.held = false; end
+  end
+
+  function actions.padModeChanged()
+    if not loaded then return; end
+    routeDelete();
+    deleteLed();
+  end
+
+  function actions.refresh()
+    local current = currentMode();
+    for _, k in ipairs(KEYS) do
+      local colour = C.off;
+      if k.ok then
+        local ok, on = true, false;
+        if k.lit then ok, on = pcall(k.lit, current); end
+        colour = (ok and on == true) and C.white or C.grey;
+      end
+      buttonLed(k.cc, colour);
+    end
+    for _, k in ipairs(CONTROLS) do if k ~= DELETE then keyLed(k); end end
+    deleteLed();
+    buttonLed(CC.convert, C.off);
+    buttonLed(CC.accent, C.off);
+  end
+
+  function actions.listen()
+    if lookup("engineMode", "CurrentMode") ~= nil then
+      listen("CurrentMode", function() return mpc.engineMode.CurrentMode; end, function()
+        browserTick();                   -- the Browse page goes with the MPC's Browser
+        actions.refresh();
+      end);
+    end
+    if actions.fixed ~= nil then
+      listen("FixedLengthRecording", function() return actions.fixed; end, actions.refresh);
+    end
+  end
+
+  -- A key that holds one of the MPC's buttons went down or up. False if the CC isn't one.
+  function actions.button(cc, down)
+    local k = byCC[cc];
+    if not k or k.how ~= "object" then return false; end
+    if not down then letGo(k);
+    elseif not k.down then k.down = true; try(k.name, k.object.hold); end
+    keyLed(k);
+    return true;
+  end
+
+  -- Delete held (Session): the next pad deletes its clip instead of launching it.
+  function actions.setHeld(on)
+    actions.held = (on and padMode == "clip" and actions.canDelete) and true or false;
+    deleteLed();
+  end
+  function actions.deleteClip(col, row)
+    try("Delete", function()
+      local a = aperture();
+      local globalCol = a.ToGlobalColumn(col);
+      local ok, globalRow = pcall(function() return a.ToGlobalRow(row); end);
+      if not ok or type(globalRow) ~= "number" then globalRow = a.OriginY.value + row; end
+      local has = fn("clipMatrix", "HasClip");
+      if has and not truthy(has(globalCol, globalRow)) then return; end
+      mpc.clipMatrix.DeleteClip(globalCol, globalRow);
+    end);
+  end
+
+  -- The Swing encoder, outside the scale page: the MPC's swing, a step a click. The MPC shows
+  -- swing as 50-75 %; if the value turns out to be a share of 1, a step is a hundredth.
+  function actions.swing(steps)
+    local get, set = actions.getSwing, actions.setSwing;
+    if not (get and set) or steps == 0 then return; end
+    try("Swing", function()
+      local v = get();
+      if type(v) ~= "number" then return; end
+      local percent = v > 1;
+      v = v + (steps > 0 and 1 or -1) * (percent and 1 or 0.01);
+      if percent then v = math.max(50, math.min(75, v)); else v = math.max(0, math.min(1, v)); end
+      set(v);
+      v = get();
+      feedback(percent and string.format("swing %d%%", math.floor(v + 0.5)) or string.format("swing %.2f", v));
+    end);
+  end
+
+  for _, k in ipairs(KEYS) do
+    PRESS[k.cc] = function() if k.ok then k.press(); end end
+  end
+
+  -- For the journal ("push2: probe:"), in this build only: what the MPC says when Convert is
+  -- pressed (probeSlot), and a way in for experiments (the console). Both are to be removed once
+  -- what they find is in docs/mpc-controller-scripts.md.
+  local function say(text) log("probe: " .. text); end
+  local function value(label, get)
+    local ok, v = pcall(get);
+    local text = tostring(v);
+    if ok and (type(v) == "table" or type(v) == "userdata") then
+      local parts = {};
+      pcall(function() for k, x in pairs(v) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(x); end end);
+      table.sort(parts);
+      text = type(v) .. " { " .. table.concat(parts, ", ") .. " }";
+    end
+    say(label .. " -> " .. (ok and text or "raises: " .. text):sub(1, 6000));
+  end
+  -- What the MPC says about the selected slot and the window, now.
+  function actions.probeSlot()
+    value("engineMode.CurrentMode", function() return mpc.engineMode.CurrentMode.value; end);
+    value("engineMode.CurrentPopup", function() return mpc.engineMode.CurrentPopup.value; end);
+    value("clipMatrix.GetSelectedClipColumn()", function() return mpc.clipMatrix.GetSelectedClipColumn(); end);
+    value("clipMatrix.GetSelectedClipRow()", function() return mpc.clipMatrix.GetSelectedClipRow(); end);
+    value("clipMatrix.HasClip(selected)", function()
+      return mpc.clipMatrix.HasClip(mpc.clipMatrix.GetSelectedClipColumn(), mpc.clipMatrix.GetSelectedClipRow());
+    end);
+    value("quantiser.GetSwing()", function() return mpc.sequencer.quantiser.GetSwing(); end);
+    value("ui.popups.GetButtons()", function() return mpc.ui.popups.GetButtons(); end);
+    value("currentTrack.Type, Name", function()
+      return tostring(mpc.tracks.currentTrack.Type.value) .. ", " .. tostring(mpc.tracks.currentTrack.Name.value);
+    end);
+    value("currentTrack.PluginPresetName", function() return mpc.tracks.currentTrack.PluginPresetName.value; end);
+    value("currentTrack.PluginPresetIndex", function() return mpc.tracks.currentTrack.PluginPresetIndex.value; end);
+    for _, at in ipairs({ "tracks", "currentTrack" }) do
+      value(at .. ".GetPluginPresetNamePreview(0), (1)", function()
+        local t = at == "tracks" and mpc.tracks or mpc.tracks.currentTrack;
+        return tostring(t.GetPluginPresetNamePreview(0)) .. ", " .. tostring(t.GetPluginPresetNamePreview(1));
+      end);
+    end
+    value("sequencer.GetCountInEnable()", function() return mpc.sequencer.GetCountInEnable(); end);
+    value("aperture.GetGlobalRows()", function() return aperture().GetGlobalRows(); end);
+    value("aperture.ToGlobalColumn(0)", function() return aperture().ToGlobalColumn(0); end);
+    value("aperture.ToGlobalRow(0)", function() return aperture().ToGlobalRow(0); end);
+    value("aperture.OriginX, OriginY", function() return aperture().OriginX.value .. ", " .. aperture().OriginY.value; end);
+  end
+  PRESS[CC.convert] = function() actions.probeSlot(); end
+
+  -- A way in for experiments, in this probe build only. If a file probe.lua is beside the script
+  -- when the Push is found, it is read about once a second from then on. The file is Lua that
+  -- returns an id and a function: the function is run once each time the id changes, with
+  -- mpc, push2 and log to hand, and what it returns (or raises) goes to the journal as
+  -- "push2: probe: #<id> -> ...". Without the file nothing is read and no timer runs.
+  local PROBE_FILE, PROBE_EVERY_MS = "probe.lua", 1000;
+  local probeId, probeRead = nil, 0;
+  local function probeChunk()
+    local env = setmetatable({ mpc = mpc, push2 = push2, log = log, actions = actions, aperture = aperture },
+                             { __index = _ENV });
+    local ok, chunk = pcall(loadfile, scriptFolder() .. PROBE_FILE, "t", env);
+    if ok and type(chunk) == "function" then return chunk; end
+    return nil;
+  end
+  function actions.consoleStart()
+    actions.console = probeChunk() ~= nil;
+    if actions.console then log("probe: console on (" .. PROBE_FILE .. " is beside the script)"); end
+  end
+  -- From HandleTimer, last. Returns the interval to run the timer at next, or nil for none.
+  function actions.consoleTick()
+    if not actions.console then return nil; end
+    local now = push2.timer.Now();
+    if now - probeRead >= PROBE_EVERY_MS - 50 then
+      probeRead = now;
+      local chunk = probeChunk();
+      local ok, id, run = pcall(function() return chunk(); end);
+      if chunk and not ok then
+        if probeId ~= tostring(id) then probeId = tostring(id); say("console: the file raised " .. tostring(id)); end
+      elseif chunk and id ~= nil and id ~= probeId and type(run) == "function" then
+        probeId = id;
+        value("#" .. tostring(id), run);
+      end
+    end
+    return PROBE_EVERY_MS;
+  end
+  -- From HandleTimer: what is waiting on the timer here. Returns how soon to run again, or nil.
+  function actions.tick()
+    local soonest = nil;
+    for _, ms in pairs({ chooserTick(), browserTick(), actions.consoleTick() }) do
+      soonest = soonest and math.min(soonest, ms) or ms;
+    end
+    return soonest;
+  end
+end
+defineActions();
+
+-----------------------------------------------------------------------------------------------
 -- MPC entry points
 -----------------------------------------------------------------------------------------------
 
@@ -1518,18 +2358,29 @@ end
 
 function push2.HandleMIDICC(channel, cc, value)
   if not loaded then return; end
-  if cc >= CC.encoder and cc < CC.encoder + cols then handleEncoder(cc - CC.encoder, encoderDelta(value));
+  if cc >= CC.encoder and cc < CC.encoder + cols then
+    local steps = encoderDelta(value);
+    if not actions.turn(steps, true) then handleEncoder(cc - CC.encoder, steps); end
   elseif cc == CC.masterEncoder then handleMasterEncoder(encoderDelta(value));
   elseif cc == CC.tempo then handleTempo(encoderDelta(value));
   elseif cc == CC.swing then
     -- The Swing encoder clicks, which suits a list: with the scale page open, a click is a scale.
+    -- So does a menu's own list (a plugin, a preset). Otherwise it is the MPC's swing.
     local steps = encoderDelta(value);
-    if keys.page and steps ~= 0 then
+    if actions.turn(steps) then
+    elseif not keys.page then actions.swing(steps);
+    elseif steps ~= 0 then
       keys.apply(function() keys.stepScale(steps > 0 and 1 or -1); end, "scale");
     end
   elseif cc == CC.shift then setShift(value > 0);
   elseif cc == CC.select then selectHeld = value > 0;
+  elseif actions.button(cc, value > 0) then   -- a key that holds one of the MPC's buttons
+  elseif cc == CC.delete then actions.setHeld(value > 0);
   elseif value == 0 then return;             -- a button release
+  elseif actions.menu and cc >= CC.lower and cc < CC.lower + cols then   -- nothing: see updateTrackButtons
+  elseif actions.menu and cc >= CC.upper and cc < CC.upper + cols then actions.choose(cc - CC.upper + 1);
+  elseif (cc == CC.up or cc == CC.down) and actions.turn(cc == CC.down and 1 or -1) then   -- its list
+  elseif cc == CC.left and actions.menu and actions.menu.back then actions.menu.back();
   elseif keys.page and cc >= CC.lower and cc < CC.lower + cols then keys.press("lower", cc - CC.lower);
   elseif keys.page and cc >= CC.upper and cc < CC.upper + cols then keys.press("upper", cc - CC.upper);
   elseif cc >= CC.lower and cc < CC.lower + cols then handleTrackButton(cc - CC.lower);
@@ -1739,18 +2590,47 @@ do
     return "[" .. table.concat(out, ",") .. "]";
   end
 
+  -- The open menu, for the end of the status: what each upper button chooses.
+  local function displayMenu()
+    local menu = actions.menu;
+    if not menu then return ""; end
+    local items = {};
+    for i = 1, cols do items[i] = menu.items[i] and jsonString(menu.items[i].label) or "null"; end
+    local function strings(list)
+      local out = {};
+      for i, text in ipairs(list) do out[i] = jsonString(text); end
+      return "[" .. table.concat(out, ",") .. "]";
+    end
+    local more = "";
+    if menu.mirror then more = more .. ',"mirror":' .. jsonString(menu.mirror); end
+    if menu.side then more = more .. ',"side":' .. strings(menu.side); end
+    if menu.list then
+      local ok, rows, at = pcall(menu.list);
+      if ok and rows then more = more .. ',"list":{"rows":' .. strings(rows) .. ',"at":' .. math.tointeger(at) .. "}"; end
+    end
+    return ',"menu":{"title":' .. jsonString(menu.title) .. ',"hint":' .. jsonString(menu.hint)
+        .. ',"items":[' .. table.concat(items, ",") .. "]" .. more .. "}";
+  end
   local function displayStatus()
     local function get(fn) local ok, v = pcall(fn); if ok then return v; end return nil; end
     local scale, notes, before, after = keys.scaleInfo();
+    -- For the helper's keyboard: the note of each pad from the bottom left (-1: none).
+    local play = "";
+    if padMode == "keys" and keys.route == "keyboard" then
+      local list = {};
+      for i = 0, PADS - 1 do list[i + 1] = keys.note(i) or -1; end
+      play = ',"play":{"notes":[' .. table.concat(list, ",") .. "]}";
+    end
     return string.format('"theme":"%s","page":"%s","pads":"%s","row":"%s","encoders":"%s","keyBase":%d,"root":%d,' ..
                          '"layout":"%s","rows":"%s","scale":{"name":%s,"notes":[%s],"prev":%s,"next":%s},' ..
                          '"bpm":%s,"playing":%s,"recording":%s,"overdub":%s',
-      theme.id, keys.page and "scale" or "mix", padMode, trackMode, encoderMode, keys.base(), keys.root,
+      theme.id, (actions.menu and "menu") or (keys.page and "scale") or "mix", padMode, trackMode,
+      encoderMode, keys.base(), keys.root,
       keys.layout, keys.rows, jsonString(scale), notes, jsonString(before), jsonString(after),
       jsonNumber(get(function() return mpc.project.BPM.value; end)),
       jsonBool(truthy(get(function() return mpc.sequencer.Playing.value; end))),
       jsonBool(truthy(get(function() return mpc.sequencer.RecordState.value; end))),
-      jsonBool(truthy(get(function() return mpc.sequencer.OverdubState.value; end))));
+      jsonBool(truthy(get(function() return mpc.sequencer.OverdubState.value; end)))) .. play .. displayMenu();
   end
 
   local DISPLAY_BUILD = { tracks = displayTracks, values = displayValues, status = displayStatus };
@@ -1834,7 +2714,9 @@ function push2.HandleTimer()
     if displayFile then backlight(true); end
     repaintAll();
   end
+  local again = actions.tick();      -- before the display: what it changes is drawn at once
   flushDisplay();
+  if again and not timerArmed then try("timer.Start", function() push2.timer.Start(again); end); end
 end
 
 -- Undo what OnLoad set up after the clip-workflow check. Only runs if that set-up happened.
@@ -1869,6 +2751,8 @@ function push2.OnLoad()
   shiftHeld, selectHeld = false, false;
   padMode, layoutOverride, trackMode, encoderMode = "clip", nil, "select", "volume";
   keys.page = false;
+  actions.reset();
+  keys.route, keys.routeSaid = nil, nil;
   loadSettings();   -- again at every plug-in: an edited settings.txt applies without a restart
   loaded = true;
 
@@ -1883,6 +2767,8 @@ function push2.OnLoad()
   a.MoveToRow(0);
   try("clipMatrixAperture.Show", function() a.Show(); end);
 
+  actions.resolve();
+  actions.consoleStart();
   routeSurface(true);
   openDisplay();
   startHelper();
@@ -1912,6 +2798,7 @@ function push2.OnUnload()
   if wasLoaded then
     ccCache = {};
     for _, cc in ipairs(surfaceCCs) do push2.midiOut.SendMIDICC(0, cc, black, port); end
+    for _, cc in ipairs(actions.ccs) do push2.midiOut.SendMIDICC(0, cc, black, port); end
     push2.midiOut.SendMIDICC(0, CC.tapTempo, black, port);
   end
 end

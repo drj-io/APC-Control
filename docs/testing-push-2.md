@@ -15,7 +15,9 @@ Checks that `push2.lua` is valid Lua, that its signed `.ini` is there, and runs
 (no mappings or listeners left behind), the pad-to-clip mapping, every clip state's
 light, the palette messages, transport keys and their lights, the tempo and track
 encoders, Q-Link mode, the lower row's modes, window moves, the Note-mode layouts, the
-display state, `settings.txt`, the play colour and the themes. With Go installed it also
+display state, `settings.txt`, the play colour, the themes and the MPC keys (screens,
+clips, Add Track's choice of track type, choosing a plugin and a preset, the Browser, the MPC's own
+buttons, Delete, swing, and an MPC that offers none of them). With Go installed it also
 tests the display helper (`controllers/push-2/helper`): every theme draws every kind of
 state, the frame format, saving a theme, and that the theme names in the script, the
 helper and `device.conf` are the same.
@@ -52,7 +54,7 @@ the MPC. That is what the checklist is for.
 | 15 | Note mode, drum track | Bottom-left 4×4 plays the kit, in the pads' colours |
 | 16 | Note mode, plugin track | All pads play notes; touch strip bends; Layout switches keys ↔ drum pads; changing track picks the layout |
 | 17 | Stray input | Touching an encoder, or pressing a pad hard in Session mode, makes no sound |
-| 18 | Idle buttons | Shift, Select, Undo, Tap Tempo visibly lit, and the arrows, Page and Octave where the window can move; unused keys dark |
+| 18 | Idle buttons | Shift, Select, Undo, Tap Tempo visibly lit, and the arrows, Page and Octave where the window can move; Convert dark |
 | 19 | With an APC mini mk2 | Both plugged in: each works, and neither changes the other's lights |
 | 20 | Unplug / replug | Comes back by itself, lights correct |
 | 21 | Octave in Note mode | In the 4×4 layout, Octave ▲ ▼ step the MPC's pad bank (the MPC shows it) and the pads follow |
@@ -71,7 +73,21 @@ the MPC. That is what the checklist is for.
 | 35 | The display after a power-on | After an install, the display works without anything else being run. Switch the MPC off and on (Push connected): the display comes on by itself. Journal: `push2: display: helper asked for, through push2-helper.so`, and the MPC software's exit at the next restart is a clean one (`acvs.service: Deactivated successfully`, no `SEGV`). With `push2-helper.so` deleted from the Push 2's folder: the display stays dark, the journal says why, and `./install.sh --device push-2 --no-restart <mpc>` brings it on |
 | 36 | The display after a late plug-in | With the helper running and the Push unplugged, plug the Push in: the display comes on |
 | 37 | The display and the MPC software | With the helper running, restart the MPC software: the display goes dark while it is down and comes back with the script, with nothing run from the computer. `./install.sh --uninstall --device push-2`: the display goes dark and `systemctl status push2-helper` on the MPC finds no such service |
+| 38 | Screens | Mix, Clip, Device and Master each show their MPC screen (Channel Mixer, Clip Matrix, Track Edit, Main; Browse: row 49); Shift + Mix the Pad Mixer, Shift + Clip the Grid. The key of the screen shown is bright, also when the screen is changed on the MPC |
+| 39 | Repeat, User, Accent | Repeat held with a drum pad held repeats it, and stops on release; Repeat is bright while held. User switches 16 Level, as the MPC's own button does. Accent is dark and does nothing |
+| 40 | New and Duplicate | Select an empty slot (Select + pad): New makes a clip there. Select a clip: Duplicate copies it to the next empty slot below. Shift + New adds a scene holding what is playing. Undo takes each back |
+| 41 | Delete | Session: Delete held (red) and a pad removes that pad's clip without launching it, also with the window moved; an empty slot does nothing; without Delete the pad launches as before. Note mode: Delete held with a pad while playing erases that pad's notes, as the MPC's Erase does |
+| 42 | Add Track | Add Track is bright and the display names six track types over the six left upper buttons, which are lit; the lower row is dark. Each makes its kind of track and the display goes back (Plugin goes on: row 46). Add Track again, or Scale, leaves without making one |
+| 43 | Fixed Length | Dark, and does nothing (MPC OS 3.10.1 has no function for it) |
+| 44 | Swing encoder | Changes the MPC's swing, a step a click, and the MPC's screen names the value; on the scale page it scrolls the scales and leaves the swing alone |
+| 45 | Convert, and the rest | Convert is dark and does nothing. Rows 1 to 34 still hold. Unplug the Push while Repeat is held: the MPC's Note Repeat does not stay on |
+| 46 | A plugin for a new track | Add Track, then Plugin: a plugin track is made, the MPC shows its Main screen and opens its list of plugins, and the Push's display shows the chosen row of that list with a row above and below, as the MPC draws them. The Swing encoder, the eight encoders and Up / Down move through the list on both screens together. Type and Maker sort the list as the MPC's buttons of those names do. Select closes the MPC's list, and the track has that plugin |
+| 47 | The preset | After Select the display lists presets, the current one marked in the middle and nothing listed past either end. The encoders, the arrows, Previous and Next step through them and each is heard when played. Plugin goes back to the MPC's list; Done leaves, and the upper row is the encoder modes again |
+| 48 | Add Device, and leaving | On a plugin track Add Device opens the MPC's list (row 46) and is bright; Shift + Add Device goes straight to the presets. Close, Add Device again and Scale each leave and close the MPC's list, and the track's plugin is unchanged. With another window open on the MPC, Add Device says so on the MPC's screen and offers the presets only. On a track that isn't a plugin track it opens the MPC's Sounds. Nothing else on the MPC changes at any point (no mute, no other field) |
 | 34 | The key is kept | Choose a key, wait three seconds: `settings.txt` on the MPC has `root`, `scale`, `layout` and `rows` lines. Unplug and replug the Push, and restart the MPC software: it comes back in that key (helper running) |
+| 49 | Browse | Browse shows the MPC's Browser and is bright; the Push's display shows the chosen row of its list with a row above and below (the first rows, in a folder just opened). The Swing encoder, the eight encoders and Up / Down move through the list on both screens together. Open / Load opens a folder and loads a file (a sample appears in the project); Folder up and the Left arrow go back up; Play plays the chosen sample. Close and Browse again leave and the MPC shows the screen it showed before; another screen chosen on the MPC closes the page. With a window open on the MPC the Push's buttons do nothing |
+| 50 | The keys through the helper's keyboard | The journal says `push2: keys: played by the helper's keyboard (Push 2 Keys)` on Note, and the MPC lists "Push 2 Keys" among its MIDI inputs. Each pad plays the note its light stands for, in every layout and scale, once, at the velocity it was hit with, and the MPC records it. Set the MPC's Pad Perform (NOTES) to Notes or Chords: the Push's keys play the same notes as before. No note hangs after a change of scale or octave with pads held, after Session with pads held, or after unplugging the Push |
+| 51 | The keys without the helper | Stop the helper (`systemctl stop push2-helper` on the MPC) while in Note mode: within a few seconds and a pad press or two the keys sound again, through the MPC's pads, and the journal says so. They are right only with Pad Perform on Chromatic, Continuous. Start the helper again (the installer with `--no-restart`), change the scale: the keyboard plays again |
 
 ## Results: MPC XL, MPC OS 3.10.1.12, 2026-12-09
 
@@ -150,3 +166,24 @@ Built after the results above; rows 35 to 37 are theirs.
 | 35 | ✅ **Install:** after `./install.sh --device push-2 --no-restart` the helper ran as the service `push2-helper` and its log showed it drawing (`display: /dev/bus/usb/…`). **Start by the script, with an MPC software restart standing in for a power-on:** the helper was stopped and the MPC software restarted; the journal said `push2: display: helper asked for, through push2-helper.so`, then `push2: ready`, systemd logged `Started Push 2 display helper` in the same second, the helper claimed the display, the library was mapped into the MPC software and no shell was left behind. **Exit with the library loaded:** at the next restart the MPC software ended with `acvs.service: Deactivated successfully`, no `SEGV` and no core dump; the new one logged `helper asked for, through push2-helper.so` again and the helper already running (same process) carried on. **Power-on:** the user switched the MPC off and on and the display came up by itself; the journal of that boot has `helper asked for, through push2-helper.so`, `push2: ready` and `Started Push 2 display helper` in one second, and the helper's `display: /dev/bus/usb/…` two seconds later. With `push2-helper.so` deleted: not tried. **What did not work, before the library:** Lua's own libraries (`helper not started: this MPC gives a script no way to run a program (package.loaded has: OrderedTable base debug json json-ordered math package string table)`), and the MPC's autorun (after a power-on with an `autorun.sh` in the root of the internal drive and of a FAT32 stick, the MPC asked nothing and the display stayed dark; reported by the user) |
 | 36 | ❔ not run |
 | 37 | 🟡 the restart half, from the journal: the helper ran on through an MPC software restart (same process before and after) and logged `display: /dev/bus/usb/…` again once the script was ready. What the display showed during the restart is not reported. `./install.sh --uninstall --device push-2`: the helper stopped and afterwards `systemctl status push2-helper` said `Unit push2-helper.service could not be found` |
+
+## The MPC keys, and choosing a plugin and a preset: 2026-12-10
+
+Rows 38 to 48, on the MPC XL (MPC OS 3.10.1.12). What is marked "from the journal" was
+read from the script's log while the Push was being used; what the Push's display and the
+MPC's screen showed at the time is not reported unless it says so.
+
+| # | Result |
+|---|---|
+| 38 | 🟡 Browse, Master, Mix and Device changed the MPC's screen (from the journal: `Browser`, `Main Mode`, `Track Mixer`, `Track Edit`). Clip, Shift + Clip and Shift + Mix ❔ not reported |
+| 39 to 41 | ❔ not reported |
+| 42 | 🟡 the choice of track type made tracks (a plugin and an audio track were seen on the MPC). The display's menu page ❔ not reported |
+| 43 | ✅ dark: the journal names Fixed Length as without a function |
+| 44, 45 | ❔ not reported |
+| 46 | 🟡 from the journal and a screenshot: Add Track, then Plugin made "Plugin 001", the MPC opened its list within the first look, the script showed the plugin page, and after Select the track's plugin was another one (Nacht in place of Fabric). The helper logged no failure to read the MPC's screen and used no measurable processor time. What the Push's display showed, and Type and Maker, ❔ not reported |
+| 47 | 🟡 from the journal: the preset list followed the new plugin (its first preset, nothing listed above it) and stepped forward one preset at a time through nine presets; the MPC's screen then named the same preset as the list. Previous, Plugin, Done and the sound ❔ not reported |
+| 48 | ❔ not reported |
+| 49 | ❔ not reported (the helper read the Browser's list from the MPC's screen when asked to by hand) |
+| 22, 30 to 33 | ❌ reported the same day: in D minor and other scales, neighbouring pads played the same note or wrong ones. Cause: the MPC's Pad Perform was on Notes, C Major, and the keys were made from the MPC's pads, which follow it. The keys were then moved to a MIDI keyboard of the helper's (rows 50, 51) |
+| 50 | 🟡 from the MPC, before the script that uses it was loaded: the MPC software connected to "Push 2 Keys" at once, the helper's port was connected to the Push's beside the MPC's, and the time file was written every two seconds. The notes ❔ not yet heard |
+| 51 | ❔ not tried |

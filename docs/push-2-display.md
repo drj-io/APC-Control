@@ -22,6 +22,8 @@ Where the facts come from:
 | The screen | ✅ Encoder modes along the top, each encoder's value in the middle (or the Q-Link's name and value), track names along the bottom. The first, plain version was seen on the Push |
 | Themes | 🟡 Twenty-one looks ([pictures](images/push-2-themes/all.png)), chosen by the script's `theme` (the Setup button, or `settings.txt`). Drawn and checked as pictures; not yet looked at on the Push |
 | Saving a theme | 🟡 The script can't write `settings.txt`, so on Setup it logs `push2: @display save theme=<id>` and the helper rewrites that one line of the file. Seen on the MPC XL (2026-12-09): after Setup was used, `settings.txt` held `theme = arc`. Whether the Push then comes back in that theme is not reported |
+| A menu | 🟡 While the script offers a choice (Add Track's track types) the screen shows it instead: each choice over the upper button that takes it, the title and how to leave across the middle. The script names everything (`"page":"menu"`, `"menu":{"title":…,"hint":…,"items":[…]}`), so a new menu needs no change to the helper. Drawn and checked as pictures (`testdata/menu.json`); not yet looked at on the Push |
+| A list | 🟡 A menu may carry a list, which is drawn in the middle with a margin each side (`testdata/presets.json`, `testdata/plugins.json`). Either the script gives the names (`"list":{"rows":[…],"at":2}`: a plugin's presets, the chosen one marked), or it names a list on the MPC's own screen (`"mirror":"plugins"`, or `"files"` for the Browser's) and the helper shows that part of the MPC's screen: see [The MPC's screen on the Push](#the-mpcs-screen-on-the-push). Drawn and checked as pictures, the second from a picture of the MPC XL's screen; not yet looked at on the Push |
 | The scale page | 🟡 While the script's scale page is open the screen shows it instead ([pictures](images/push-2-themes/all-scale.png)): the twelve roots by their buttons, the scale and its notes, the layout and row spacing, the neighbouring scales. The key is saved as the theme is (`save root=`, `scale=`, `layout=`, `rows=`). Drawn and checked as pictures; not yet looked at on the Push |
 | Building | ✅ Go, cross-compiled on the Mac (`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build`): one static file, nothing needed from the MPC |
 | Installing | ✅ `install.sh` copies the built program (`push2-helper`) and `push2-helper.sh` beside the script, checks both copies byte for byte, and starts the helper as a service in place of any that is running; `--uninstall` stops and removes it. Run from macOS on the MPC XL (2026-12-10), also with an older helper still running from `/tmp`: that one was stopped first; `--uninstall` run there too. The script's library, `push2-helper.so`, is copied and checked the same way. `install.ps1` does the same and has not been run |
@@ -33,16 +35,46 @@ Where the facts come from:
 documented frame header and pixel data can leave the Push unusable. The helper has one
 function that sends, and it sends exactly those.
 
+### The MPC's screen on the Push
+
+The MPC gives a script no list of its plugins: the names exist on the MPC's own screen
+only, and so do the Browser's files. So while the script works the MPC's list of
+plugins (the script's "Choosing a plugin") or its Browser ("Browse"), the helper reads the
+MPC's screen and shows the chosen row, with the row above and below, in the middle of the
+Push's display (`mirror.go`, `screen_linux.go`).
+
+- **How it is read.** From the kernel's display driver (DRM, `/dev/dri/card0`): which
+  picture the screen's plane shows now, and that picture's memory, mapped read-only for
+  the moment of the copy. `/dev/fb0` is there but empty. Seen on the MPC XL
+  (2026-12-10) with a test program, while the MPC software ran on undisturbed: one plane
+  shows a picture of 800 × 1280, four bytes a pixel (blue, green, red, unused), which is
+  the upright 1280 × 800 screen turned a quarter turn clockwise.
+- **It only reads.** Nothing is drawn on the MPC's screen and no display setting is
+  touched. The MPC software stays the display's master; should the helper ever be the
+  first to open the display, it gives the master's place straight back.
+- **When.** Only while the script's state says `"mirror"`, about eight times a second.
+  Each look reads one column of the picture in eight (under 1 ms on the MPC XL); the
+  whole band is read (about 10 ms) and scaled (about 12 ms) only when those have changed,
+  and only then is the Push's display redrawn.
+- **Where the list is** is written down in the helper (`screenLists`): the rows of the
+  MPC's "New Plugin" window as MPC OS 3.10.1 draws them on the XL (x 211 to 1157, 70
+  pixels a row, the chosen row light on dark), and the Browser's list of files (x 426 to
+  1268, y 301 to 737, 65 pixels a row). Both were read from the MPC XL's screen with
+  `push2-helper mirror` and came out upright, with the chosen row in the middle. The chosen row is found by its colour
+  differing from the list's ground. A screen with another layout is refused, not
+  misread, and the page then says "The list is on the MPC's screen".
+
 ## The helper
 
 `controllers/push-2/helper/` is one Go program, built for the MPC as a single static file.
 
 | Command | Does |
 |---|---|
-| `push2-helper run [-theme NAME] [-settings FILE]` | On the MPC: follows the script's state and draws it, until stopped. `-theme` forces a look whatever the script says |
+| `push2-helper run [-theme NAME] [-settings FILE]` | On the MPC: follows the script's state and draws it, until stopped, and is the keys' MIDI keyboard meanwhile (see [The helper as a MIDI keyboard](#the-helper-as-a-midi-keyboard)). `-theme` forces a look whatever the script says |
 | `push2-helper render -png OUT -state FILE [-theme NAME] [-banner] [-glitch N]` | On any computer: draws a state file (`testdata/*.json`) into a picture |
 | `push2-helper themes -out DIR -state FILE` | One picture per theme and `all.png` with all of them (`<theme>-scale.png` and `all-scale.png` for a state with the scale page open). `docs/images/push-2-themes/` is made with `testdata/volume.json` and `testdata/scale.json` |
 | `push2-helper testpattern` | On the MPC: colour bars, to check the display itself |
+| `push2-helper mirror -png OUT` | On the MPC: reads the MPC's screen once and writes the part a list page would show (see [The MPC's screen on the Push](#the-mpcs-screen-on-the-push)), to check that it can be read |
 
 ```
 controllers/push-2/helper/build.sh                               # build it for the MPC
@@ -222,16 +254,43 @@ volumes, tempo and transport are there, and so are Q-Link names and values (`Tar
    more to trust, more to break on an MPC OS update, and more for the installer and the
    uninstall path to handle.
 
-## A second job for the same helper: notes beyond the MPC's pads
+## The helper as a MIDI keyboard
 
 The Push's pads send fixed notes, and the script can neither change them nor play notes
-itself. Octaves, scales and layouts are done in the script all the same, by choosing
-which of the MPC's 64 virtual pads each Push pad plays, which limits the keys to C1 to
-D♯7 and means a held pad can't be lit. A helper could lift both limits without the
-script: the Push's own MIDI port does accept a second listener (`arecordmidi -p 24:0`
-connected while the MPC software was running), so the helper could read the pads,
-transpose them, and offer the result to the MPC on a MIDI port of its own, as a keyboard.
-Untried; it needs the same "does the MPC pick up another program's port" answer as above.
+itself. It first made octaves, scales and layouts by choosing which of the MPC's 64
+virtual pads each Push pad plays. That holds only in one setting of the MPC's Pad
+Perform (Chromatic, Continuous, from C1); in any other the keys play wrong notes, and a
+script can't read or change that setting
+([`mpc-controller-scripts.md`](mpc-controller-scripts.md), "Pads").
+
+So the helper plays the keys (`helper/keys.go`, `seq_linux.go`), since 2026-12-10:
+
+- It is a client of the kernel's MIDI sequencer called "Push 2", with a readable port
+  "Keys". The MPC software takes that as a MIDI input, "Push 2 Keys", by itself.
+- A second, hidden port is connected to the Push's own port ("Live Port"), which the MPC
+  software reads too: the sequencer gives a port's messages to every listener. Only
+  notes are asked for.
+- The script's state names the note of each pad while the keys are up
+  (`"play":{"notes":[64 notes, -1 for none]}`), and keeps all 64 pads mapped to
+  itself, so the MPC software plays nothing for them. For each pad the helper sends the
+  note named, at the velocity the pad was hit with, and ends it as the note it began
+  whatever changed meanwhile.
+- Every two seconds, while it is listening to the Push, the helper writes the time to
+  `/tmp/push2-keys.lua` (`return <milliseconds, low 32 bits>`). The script reads that with
+  `loadfile` whenever it sets up the keys: a time less than six seconds old means the
+  keyboard plays, anything else means the MPC's virtual pads do, as before. A pad press
+  more than three seconds after the last look checks again, so keys don't stay silent if
+  the helper stops.
+- The helper as a whole runs at low priority. The one thread that passes notes on runs
+  in the lowest real-time class instead (`SCHED_FIFO` 1), so a note doesn't wait behind
+  ordinary work; it sleeps until a pad is touched.
+
+Seen on the MPC XL (2026-12-10): the MPC software connected to "Push 2 Keys" at once, the
+helper's port was connected to the Push's beside the MPC's, and the time file was
+written. **Not yet heard:** the notes themselves, played from the Push. The state changes
+travel through the log, so a change of scale reaches the helper a moment (tens of
+milliseconds) after the script. The keyboard could play below C1 and above D♯7 and the
+script could light held pads now; neither is done yet.
 
 ## What to try first
 

@@ -189,7 +189,9 @@ bend, channel pressure or polyphonic aftertouch: those always carry on to the MP
 normal input routing (the current track).
 
 **The timer** repeats: after `timer.Start(ms)`, `HandleTimer` is called every `ms` until
-`timer.Stop()`. `timer.Now()` is milliseconds since 1970.
+`timer.Stop()`. `timer.Now()` is the low 32 bits of the milliseconds since 1970 (MPC XL,
+2026-12-10: it read 1647326409 when the clock's milliseconds were 1796943656137), so it
+goes round every 49 days: take differences with `& 0xFFFFFFFF`.
 
 **Q-Links.** `AddInfiniteCCToQLink(ch, cc, qlinkIndex)` expects a relative encoder that
 sends 1-63 for clockwise and 64-127 for anticlockwise. `SetInfiniteCCMagnitude(n)` scales
@@ -198,9 +200,37 @@ how far each step moves, `SetQLinkFineAdjust(bool)` switches fine adjustment.
 
 **Controls.** `mappings.controlSurface.AddCCToControl(ch, cc, "Tap Tempo")` (and
 `AddNoteToControl`) map straight to one of the MPC's own controls by name.
-`IsControlMapped(name)` does **not** tell you whether a name exists: it is `false` for an
-unknown name and for a real one that isn't mapped. "Tap Tempo" is the only name
-confirmed so far.
+`IsControlMapped(name)` tells a real name from a made-up one, once a CC is mapped to it:
+it is `false` for every name before, `true` afterwards for a name the MPC knows, and
+still `false` for one it doesn't (MPC XL, 2026-12-10, with a spare CC that was unmapped
+again).
+- **Names the MPC knows:** `Tap Tempo`, `Sixteen Level`, `Erase`, `Sounds`, `Browser`,
+  `Track Mixer`, `Pad Mixer`, `Matrix`, `Track Edit`, `Step Seq`, `Next Seq`,
+  `Track Mute`, `Pad Mute`, `Track +`, `Track -`, `Copy`, `Undo`, `Loop On`, `Metronome`,
+  `Arp Latch`, `Chord`, `Global Automation`, `Sampler`, `Q-Links`, `Zoom`, `Tune`,
+  `Stem`, `Chop`, `Save`, `Enter`, `-/+`.
+- **Not names:** `Note Repeat`, `Full Level`, `16 Level`, `16 Levels`, `Main`, `Menu`,
+  `Browse`, `Shift`, `Play`, `Stop`, `Rec`, `Overdub`, `Play Start`, `Locate`.
+
+Only Tap Tempo has been seen to *work* so far; the Push 2 script maps User and (in Note
+mode) Delete this way.
+
+**The MPC's buttons as objects.** `mpc.controlSurface.<id>` is a table for each of the
+MPC's own buttons, with `Hold()` ("Keeps the button held down until release is called.
+Make sure to call release!"), `Release()`, `Press()` and `DoublePress()` (listed for
+`noteRepeat` and `main` on the MPC XL, 2026-12-10). `dataDial` also has `Twist`;
+`touchStrip` has `Hold`, `Move`, `Release`; `pads` has `Press`, `Release`, `Tap` and
+`…Virtual` forms of each. `mpc.tui` has `MouseDown`, `MouseDrag` and `MouseUp`. On the MPC XL the ids are, among others: `main`, `menu`, `browser`,
+`trackMixer`, `padMixer`, `matrix`, `grid`, `programEdit`, `sampler`, `sampleEdit`,
+`stepSeq`, `nextSeq`, `trackMute`, `padMute`, `noteRepeat`, `fullLevel`, `sixteenLevel`,
+`erase`, `copy`, `undo`, `shift`, `play`, `playStart`, `stop`, `record`, `overdub`,
+`locate`, `barBack`, `barForward`, `bank1`…`bank4`, `cursorUp/Down/Left/Right`,
+`dataDial`, `inc`, `dec`, `enter`, `plusMinus`, `fKey1`…`fKey6`, `keypad1`…, `sounds`,
+`loopOn`, `metronome`, `arp`, `arpLatch`, `chord`, `trackInc`, `trackDec`, `tapTempo`,
+`save`, `window`, `zoom`, `tune`. The Push 2 script holds `noteRepeat` while Repeat is
+down, because it has no control name (not yet tried by hand; `fullLevel` could be held
+the same way, and was for the Accent key until that was taken out). `Press()` and `dataDial.Twist()` do work from a device script: see
+[Working the MPC's own screen](#working-the-mpcs-own-screen-mpc-xl-2026-12-10).
 
 **Pads.** `mpc.controlSurface.pads.CurrentBank` is the pad bank, 0 for bank A. Writing
 it changes the bank on the MPC (confirmed on the MPC XL, 2026-12-09); the highest value
@@ -220,6 +250,36 @@ error, but the pad does not then play the three together (MPC XL, 2026-12-09; re
 "chords don't work", what a pad did sound was not noted). So a script can't make a chord
 pad.
 `mappings.pads.AddNoteToMpcPadQuadrant(ch, note, quadrantIndex)` exists (untried).
+
+**Virtual pad *n* is note 36 + *n* only in one setting of the MPC's Pad Perform.** Pad
+Perform (the NOTES button) decides what the MPC's pads play on a plugin or keygroup
+track, and the virtual pads follow it. It has no "off": its types are Chromatic, Notes,
+Chords, Chromatic Chords, Progressions and Custom, each with a root, an octave and a
+"Banks" choice (Continuous, or each bank starting again on the root, the 2nd, 3rd, 4th or
+5th). On 2026-12-10 it was set to Notes, C Major, "Start on root note" in a new project
+(bank C's pads read C4, D4, E4… in its window), and the Push 2's keys, built on 36 + *n*,
+played wrong and repeated notes. Even on Chromatic, "Start on root note" repeats notes
+from bank to bank (bank C then read C2, C#2, D2…). Nothing in the script API reads or sets
+any of it: there is no `mpc.padPerform`, `mpc.controlSurface.padPerform` is only the
+button, and a pad object has nothing but its colour. The one trace is
+`pads.LightRGBColor(n)`: with Notes, C Major it read `{ff0000}` for pads 1, 8, 15 and 17
+(the roots; the second bank starts on one again) and `{ffff00}` for the rest. `pads.virtual`
+has 128 entries (0 to 127), `CurrentPopup` reads `Pad Perform` while its window is open.
+
+**So a script that wants its own notes needs a keyboard, and a program on the MPC can be
+one.** The MPC software finds its MIDI devices in the kernel's sequencer (ALSA,
+`/dev/snd/seq`; `/proc/asound/seq/clients` lists them), and takes every readable port
+there as a MIDI input, whoever made it: a client "Push 2" with a port "Keys" was
+connected to within a second and a half and named "Push 2 Keys", with no window on the
+MPC's screen (MPC XL, 2026-12-10). A port may also have several listeners, so a program
+can hear a controller's port beside the MPC software. The Push 2's display helper does
+both to play the Push's keys: see
+[`push-2-display.md`](push-2-display.md#the-helper-as-a-midi-keyboard).
+
+**A script can read a file anywhere with `loadfile`**, not only beside itself:
+`loadfile("/tmp/push2-keys.lua", "t", {})` read a file in the MPC's memory-only `/tmp`,
+and a missing file gives `nil` (MPC XL, 2026-12-10). The Push 2 script learns that way
+whether the helper's keyboard is running.
 
 **Files.** The MPC program contains help text for an `mpc.filesystem` with `Write`,
 `Read`, `Remove` and `FileSizeMB`, but a controller script doesn't get them: there,
@@ -251,6 +311,113 @@ which stop at the edge.
 `Read` or `Write`; `AdvanceGlobalAutomationFilterType()` steps it.
 `mpc.commandManager.Undo()` / `Redo()`. `mpc.ui.ShowTUIFeedback(text)` shows a short
 message on the MPC's screen.
+
+### There, not yet tried
+
+Read from the help text on the MPC XL (3.10.1.12), 2026-12-10, for the Push 2's keys, and
+then looked for from the Push 2 script (a probe that listed each table's members). What
+is said to exist below was listed there; what a function *does* is still the help text's
+word until the Push 2 checklist rows 38 to 45 have been run. Akai's scripts use none of it.
+The help text also names things a script does **not** get: those are marked.
+
+- **Screens.** `mpc.engineMode` has `RequestModeChange(modeName)` ("may fail if the
+  specified mode does not exist, or it is not permitted to enter said mode given the
+  current state of the application"), `CurrentMode` and `CurrentPopup` (properties) and
+  `GetCurrentMode()`, `GetCurrentPopup()`. On the Main screen `CurrentMode` read
+  `Main Mode` and `CurrentPopup` read `No Popup`, so the names are the ones shown to the
+  user, with spaces. **Not there:** `GetAvailableModes` and `SetCurrentMode`, so a script
+  can't ask for the list. Names in the program next to `Main Mode`: `Track View`,
+  `Next Sequence`, `Q-Link Edit`, `Step Sequencer`, `List Edit`, `MIDI Control`,
+  `Looper`, `Clip Matrix`, `Clip Editor`, `Grid View`; elsewhere `Browser`,
+  `Channel Mixer`, `Pad Mixer`, `Track Edit`, `Sample Edit`. The Push 2 script tries a
+  screen's likely names in turn and keeps the one after which `CurrentMode` reads it.
+- **Clips.** `mpc.clipMatrix`: `CreateClip` ("Create a clip in an empty slot"), `HasClip`,
+  `DeleteClip`, `EditClip`, `CopyClip(fromColumn, fromRow, toColumn, toRow)`,
+  `GetSelectedClipColumn()`, `GetSelectedClipRow()`. Coordinates are the whole matrix's,
+  not the window's: the aperture's `ToGlobalColumn(localIndex)` and `ToGlobalRow` convert,
+  and `GetGlobalRows()` is the matrix's height.
+- **Rows and tracks.** `InsertRows(numRows)`, `InsertRowAndCapture` ("Inserts a row
+  capturing the contents of the previous row"; no parameter names given), `ClearRow`,
+  `DeleteRow`, `CopyRow`, `SelectRow(rowIndex)`; `CreateDrumTrack`, `CreateAudioTrack`,
+  `CreatePluginTrack`, `CreateKeygroupTrack`, `CreateMidiTrack`, `DeleteTrack`,
+  `CopyTrack(fromIndex, toIndex)`.
+- **Recording.** `mpc.sequencer.quantiser` has `GetSwing()` / `SetSwing()`,
+  `GetTimeDivision()` / `SetTimeDivision(text)`, `GetStrength`, `GetWindow`, `GetShift`
+  and their setters beside `Enabled`. `mpc.sequencer` has `JumpToBeginning`, `JumpToEnd`,
+  `JumpByBar(deltaBars)`, `JumpByBeat`, `BarBack`, `BarForward`, `Locate`,
+  `GetCountInEnable()` / `SetCountInEnable()`, `PlayheadPosition`.
+  `mpc.sequencer.recorderProperties` has only `EnablePunchIn`, `SetPunchInStartBBP` and
+  `SetPunchInEndBBP`. **Not there:** `FixedLengthRecording` and the rest of the "sequence
+  recorder properties" the help text lists (`RecordTo`, `RecordAtLoopStart`…), and the
+  quantiser's `SwingLevel` property.
+- **Popups.** `mpc.ui.popups.GetButtons()` ("the names of the available buttons to
+  press"), `PushButton(buttonName)`, `ShowInfoPopup(title, content)`,
+  `CloseCurrentPopup()`.
+- **Files and sounds.** `mpc.project` has `Load(filepath)` ("Loads a file at the given
+  path"), `LoadTrack(filepath, loadClips, loadArrange)` for an `.xtk` track file,
+  `LoadSequence`, `New`, `Save`, `SaveTrack`. `mpc.samples` is the sample pool
+  (`AddSample(filePath)`, `GetSampleNames`…). `mpc.tracks.currentTrack` has
+  `PluginPresetName`, `PluginPresetIndex` (and `SetPluginPresetIndex`),
+  `NextPluginPreset()`, `PrevPluginPreset()`, `GetPluginPresetNamePreview(index)`, and
+  `Next()` / `Previous()` for the current track itself; `mpc.tracks` has `CreateTrack`,
+  `Remove` and getters and setters by track name. (`mpc.engine` has `Quit`: not for a
+  controller script.) Nothing was found that lists the MPC's files,
+  plugins or sounds, and nothing that puts a plugin or an effect on a track: `mpc.tracks`
+  and the track objects were listed in full. The next section is the way round that.
+
+### Working the MPC's own screen (MPC XL, 2026-12-10)
+
+Tried one call at a time from a console in the Push 2 script (a file of Lua beside the
+script, read by the script's timer and run inside the MPC software; in the probe build
+only), with screenshots between the calls.
+
+- **Touches.** `mpc.tui.MouseDown(x, y)` then `MouseUp(x, y)` is a tap on the
+  touchscreen, in pixels of the upright 1280 × 800 screen. A tap at (340, 484) on the
+  Main screen puts the focus on the PLUGIN field of a plugin track. The Main screen was
+  seen laid out two ways that day (the track's fields in a column on the left, with PRESET
+  at about (340, 584); and across the lower half, with PLUGIN from about (302, 420) to
+  (886, 510)): that point is inside the PLUGIN field in both.
+- **Buttons.** `mpc.controlSurface.<id>.Press()` presses that button, and
+  `dataDial.Twist(n)` turns the dial `n` clicks. Both take effect a moment *after* the
+  call returns, so what they changed can't be read back in the same call.
+- **A button is whatever the screen makes it.** `fKey5` is SELECT in the plugin list and
+  MUTE on the Main screen (found by muting a track by mistake). A script that presses
+  buttons must check what the MPC shows first, every time.
+- **What is open.** `mpc.engineMode.CurrentPopup` reads `No Popup`, `New Plugin` (the
+  list of plugins) or, for instance, `Insert Effect Parameter Edit`. `CurrentMode`
+  changes at once on `RequestModeChange`.
+- **The list of plugins.** With the PLUGIN field in focus, `dataDial.Press()` opens the
+  MPC's list (`CurrentPopup` = `New Plugin`), `dataDial.Twist` moves through it,
+  `fKey5.Press()` is SELECT and `fKey4.Press()` is CLOSE. The whole opening (make the
+  track, `RequestModeChange("Main Mode")`, the tap, the dial press) can be sent in one
+  call. `mpc.ui.popups.GetButtons()` is empty for this window, so `PushButton` is no use
+  there.
+- **The Browser.** `RequestModeChange("Browser")` shows it. There `dataDial.Twist` moves
+  through the files and folders (the first click chooses the first row; a folder just
+  opened has no row chosen), `fKey6.Press()` is OPEN on a folder (LOAD on a file: by its
+  label, not tried), `cursorLeft.Press()` goes up a folder and `cursorRight.Press()`
+  opens one. `fKey3` (AUDITION) opens a small panel of audition settings, which
+  `CurrentPopup` does not report (it still reads `No Popup`) and which a second F3 does
+  not close; a tap elsewhere does. F1 is SAMPLE ASSIGN and F2 plays the chosen file (by
+  their labels, not tried).
+- **Making tracks.** `mpc.clipMatrix.CreatePluginTrack()` made "Plugin 001" with the
+  plugin Fabric and made it the current track, in the same call.
+- **Presets.** Only `mpc.tracks.currentTrack` has them (`normalTracks[i]` does not).
+  `PluginPresetIndex` counts from 0, `PluginPresetName` is its name, and
+  `GetPluginPresetNamePreview(i)` names any preset without loading it: `0: Awakening`,
+  `1: Melancholy Octaves`… A number past either end gives the nearest name, so the last
+  name repeats; there is no count. On a track that isn't a plugin track the index is 0
+  and the name empty. `NextPluginPreset()` loads the next preset (seen from the
+  Push 2 script: nine steps, the index and the names following each); `PrevPluginPreset()`
+  has not been called yet.
+- **Nothing answers for itself.** Every `Help()` returned nil and printed nothing.
+- **The names in the list** are nowhere in the API. They can be read off the screen from
+  outside the MPC software, through the display driver:
+  [push-2-display.md](push-2-display.md#the-mpcs-screen-on-the-push).
+- **Third-party plugins** (not Akai's own) are also named in
+  `/data/Settings/MPC/MPC.settings`, under `pluginList-arm-64bit`, with their maker and
+  whether each is an instrument. The built-in ones are not in that file, and a script
+  can't read it anyway.
 
 ## Performance budget
 

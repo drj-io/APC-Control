@@ -26,8 +26,12 @@ For each device, `run.sh` checks that
   Without it, a script edited after signing passes here and is then silently ignored by
   the MPC, so run it this way before installing an edited script.
 
-Needs `lua` and `luac`. The MPC runs Lua 5.4; `run.sh` uses `lua5.4` if it is installed
-and otherwise whatever `lua` is (the tests also pass on 5.5).
+Needs `lua` and `luac`. The MPC runs Lua 5.4, and `run.sh` uses `lua5.4` / `luac5.4` if
+they are installed (macOS: `brew install lua@5.4`, which it finds in Homebrew's own
+folder). With any other version it still runs, but warns: **another Lua can accept a
+script the MPC refuses.** On 2026-12-10 a Push 2 script passed under Lua 5.5 and the MPC
+would not load it ("too many local variables (limit is 200) in main function"; Lua 5.5
+allows more).
 
 ## What is where
 

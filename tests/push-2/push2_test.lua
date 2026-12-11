@@ -15,7 +15,11 @@ local READY, WILL_PLAY, PLAYING, WILL_STOP, RECORDING = 2, 3, 4, 5, 7;
 local CC = { swing = 15, scale = 58, lower = 20, stopClip = 29, setup = 30, layout = 31, scene = 36, left = 44, right = 45, select = 48, shift = 49,
              note = 50, session = 51, mute = 60, solo = 61, pageRight = 63, encoder = 71, master = 79,
              tempo = 14, play = 85, record = 86, upper = 102, undo = 119, metronome = 9, tapTempo = 3,
-             automate = 89, browse = 111 };
+             automate = 89,
+             -- the MPC keys (masterKey is the Master button; master above is the master encoder)
+             masterKey = 28, convert = 35, addDevice = 52, addTrack = 53, repeatKey = 56, accent = 57, user = 59,
+             new = 87, duplicate = 88, fixedLength = 90, device = 110, browse = 111, mix = 112, clip = 113,
+             delete = 118 };
 
 -- A fake MPC with the script loaded, the Push "plugged in" and the settle timer fired.
 local function start(options)
@@ -1136,14 +1140,704 @@ test("every theme: twenty-one of them, distinct lights, mute / solo / record / p
   equal(count, 21, "themes");
 end);
 
-test("unused buttons are taken by the script, dark, and do nothing", function()
+test("Convert has nothing behind it: taken by the script, dark, does nothing", function()
   local env = start();
   env.calls = {};
-  equal(env:press(CC.browse), "script", "Browse goes to the script");
-  equal(#env.calls, 0, "and does nothing");
-  local _, colour = env:lastSent("cc", CC.browse);
+  equal(env:press(CC.convert), "script", "Convert goes to the script");
+  equal(#env.calls, 0, "and does nothing");      -- (while the probe is in, it logs what is selected)
+  check(env.logs[#env.logs]:find("^push2: probe: aperture.OriginX, OriginY %-> 0, 0"), "probe: " .. env.logs[#env.logs]);
+  local _, colour = env:lastSent("cc", CC.convert);
   equal(colour, OFF, "its light is off");
   equal(env:cc(64, 127), "through", "the sustain pedal passes through");
+end);
+
+-- The MPC keys -------------------------------------------------------------------------------
+
+local function light(env, cc) local _, colour = env:lastSent("cc", cc); return colour; end
+local function callsText(env) return table.concat(env.calls, "; "); end
+local function logged(env, text)
+  for _, line in ipairs(env.logs) do if line:find(text, 1, true) then return true; end end
+  return false;
+end
+
+test("Browse, Mix, Clip, Device and Master show the MPC's screens; the one shown is lit", function()
+  local env = start();
+  equal(light(env, CC.masterKey), WHITE, "Master is lit: the MPC shows Main");
+  for _, cc in ipairs({ CC.browse, CC.mix, CC.clip, CC.device }) do equal(light(env, cc), GREY, "CC " .. cc .. " is lit grey"); end
+  local function goes(cc, shift, mode, name)
+    env.calls = {};
+    if shift then env:cc(CC.shift, 127); end
+    equal(env:press(cc), "script", name .. " goes to the script");
+    if shift then env:cc(CC.shift, 0); end
+    equal(callsText(env), "RequestModeChange " .. mode, name);
+    equal(env.mpc.engineMode.CurrentMode.value, mode, name .. ": the MPC's mode");
+    equal(light(env, cc), WHITE, name .. " is lit while its screen shows");
+  end
+  goes(CC.browse, false, "Browser", "Browse");
+  equal(light(env, CC.masterKey), GREY, "Master is grey again");
+  goes(CC.mix, false, "Track Mixer", "Mix");
+  equal(light(env, CC.browse), GREY, "Browse is grey again");
+  goes(CC.mix, true, "Pad Mixer", "Shift+Mix");
+  goes(CC.clip, false, "Clip Matrix", "Clip");
+  goes(CC.clip, true, "Grid View", "Shift+Clip");
+  goes(CC.device, false, "Track Edit", "Device");
+  goes(CC.masterKey, false, "Main Mode", "Master");
+  env.mpc.engineMode.CurrentMode.value = "Browser";       -- changed on the MPC itself
+  equal(light(env, CC.browse), WHITE, "Browse follows the MPC's screen");
+  noFailures(env);
+end);
+
+test("screen names: each of a screen's possible names is asked for until one shows it, then only that one", function()
+  local env = start({ modes = { "Main Mode", "Grid", "Mixer", "ClipMatrix", "Browser" } });
+  local function press(cc, shift)
+    env.calls = {};
+    if shift then env:cc(CC.shift, 127); end
+    env:press(cc);
+    if shift then env:cc(CC.shift, 0); end
+    return callsText(env);
+  end
+  equal(press(CC.mix), "RequestModeChange Track Mixer; RequestModeChange Channel Mixer; RequestModeChange Mixer", "Mix: the third name is this MPC's");
+  equal(env.mpc.engineMode.CurrentMode.value, "Mixer", "the mixer shows");
+  equal(light(env, CC.mix), WHITE, "and Mix is lit");
+  check(logged(env, 'push2: buttons: Mix: asked for "Track Mixer": the MPC shows Main Mode'), "the journal has each try: " .. table.concat(env.logs, " | "));
+  check(logged(env, 'push2: buttons: Mix: asked for "Mixer": the MPC shows Mixer'), "and what came of it");
+  press(CC.masterKey);
+  equal(press(CC.mix), "RequestModeChange Mixer", "from then on only the name that worked");
+  equal(press(CC.clip), "RequestModeChange Clip Matrix; RequestModeChange Matrix; RequestModeChange ClipMatrix", "Clip: the third");
+  equal(press(CC.clip, true), "RequestModeChange Grid View; RequestModeChange Grid", "Shift+Clip");
+  -- A screen this MPC has under none of the names: every one is asked for, nothing changes.
+  equal(press(CC.device), "RequestModeChange Track Edit; RequestModeChange Program Edit", "Device");
+  equal(env.mpc.engineMode.CurrentMode.value, "Grid", "the screen stays");
+  -- A name learnt from the MPC itself (the screen opened there) is used at once.
+  env.mpc.engineMode.CurrentMode.value = "Pad Mixer";
+  equal(press(CC.mix, true), "RequestModeChange Pad Mixer", "Shift+Mix");
+  noFailures(env);
+end);
+
+test("New and Duplicate: a clip in the selected slot, a copy in the next empty slot below", function()
+  local env = start();
+  for _, cc in ipairs({ CC.new, CC.duplicate }) do equal(light(env, cc), GREY, "CC " .. cc .. " is lit grey"); end
+  env.selectedSlot = { 2, 3 };
+  env.calls = {};
+  env:press(CC.duplicate);
+  check(not callsText(env):find("CopyClip", 1, true), "Duplicate on an empty slot copies nothing");
+  check(callsText(env):find("Push 2: Duplicate: select a clip first", 1, true), "and says so: " .. callsText(env));
+
+  env.calls = {};
+  env:press(CC.new);
+  equal(callsText(env), "CreateClip 2 3", "New makes a clip in the selected empty slot");
+  env.calls = {};
+  env:press(CC.new);
+  check(not callsText(env):find("CreateClip", 1, true), "New on a slot with a clip makes nothing");
+  check(callsText(env):find("Push 2: New: that slot has a clip", 1, true), "and says so: " .. callsText(env));
+
+  env.clips["2:4"] = true;                -- the slot below is taken
+  env.calls = {};
+  env:press(CC.duplicate);
+  equal(callsText(env), "CopyClip 2 3 2 5", "Duplicate copies to the first empty slot below");
+
+  env.selectedSlot = { 0, 15 };           -- the last row: nothing below
+  env.clips["0:15"] = true;
+  env.calls = {};
+  env:press(CC.duplicate);
+  check(not callsText(env):find("CopyClip", 1, true), "no slot below: nothing copied");
+
+  env.calls = {};
+  env:cc(CC.shift, 127); env:press(CC.new); env:cc(CC.shift, 0);
+  equal(callsText(env), "InsertRowAndCapture", "Shift+New inserts a scene");
+  noFailures(env);
+end);
+
+test("Add Track opens a choice of track type on the upper row; a press makes the track and closes it", function()
+  local env = start();
+  local function status() env:tick(); return env.files["/tmp/push2-display.json"] or ""; end
+  equal(light(env, CC.addTrack), GREY, "Add Track is lit grey");
+  env.calls = {};
+  env:press(CC.addTrack);
+  equal(light(env, CC.addTrack), WHITE, "bright while the choice is open");
+  check(not callsText(env):find("Create", 1, true), "opening it makes nothing: " .. callsText(env));
+  check(status():find('"page":"menu"', 1, true), "the display is told the page: " .. status());
+  check(status():find('"menu":{"title":"Add track","hint":"Add Track again to leave","items":["Drum","Keygroup","Plugin","MIDI","Audio","CV",null,null]}', 1, true),
+        "and what each button chooses: " .. status());
+  for col = 0, 5 do equal(light(env, CC.upper + col), GREY, "upper button " .. (col + 1) .. " is a choice"); end
+  equal(light(env, CC.upper + 6), OFF, "upper button 7 is not");
+  for col = 0, 7 do equal(light(env, CC.lower + col), OFF, "lower button " .. (col + 1) .. " is dark"); end
+  env.calls = {};
+  env:press(CC.lower);                    -- the lower row is not the tracks' while it is open
+  env:press(CC.upper + 7);                -- nor is a button without a choice anything
+  equal(callsText(env), "", "nothing else happens");
+  env:press(CC.upper + 4);
+  check(callsText(env):find("CreateAudioTrack", 1, true), "the fifth button makes an audio track: " .. callsText(env));
+  check(callsText(env):find("Push 2: new Audio track", 1, true), "named on the MPC's screen");
+  equal(light(env, CC.addTrack), GREY, "closed again");
+  check(status():find('"page":"mix"', 1, true) and not status():find('"menu"', 1, true), "the display is back: " .. status());
+  equal(light(env, CC.upper), WHITE, "the upper row is the encoder modes again");
+  equal(light(env, CC.lower), WHITE, "the lower row the tracks");
+
+  env:press(CC.addTrack); env:press(CC.addTrack);
+  equal(light(env, CC.addTrack), GREY, "Add Track again leaves without making anything");
+  env:press(CC.scale); env:press(CC.addTrack);
+  check(status():find('"page":"menu"', 1, true), "opening it closes the scale page");
+  env:press(CC.scale);
+  check(status():find('"page":"scale"', 1, true), "and Scale closes it");
+  env:press(CC.scale);
+  -- (Plugin goes on to the plugin's list: its own test.)
+  for _, kind in ipairs({ "Drum", "Keygroup", "Midi", "Audio", "CV" }) do
+    env.calls = {};
+    env:press(CC.addTrack); env:press(CC.upper + (({ Drum = 0, Keygroup = 1, Midi = 3, Audio = 4, CV = 5 })[kind]));
+    check(callsText(env):find("Create" .. kind .. "Track", 1, true), kind .. ": " .. callsText(env));
+  end
+  noFailures(env);
+
+  -- Only the kinds this MPC can make are offered.
+  env = start({ without = { "clipMatrix.CreateCVTrack", "clipMatrix.CreateKeygroupTrack" } });
+  env:press(CC.addTrack);
+  check(status():find('"items":["Drum",null,"Plugin","MIDI","Audio",null,null,null]', 1, true), "choices: " .. status());
+  equal(light(env, CC.upper + 1), OFF, "no Keygroup button");
+  noFailures(env);
+end);
+
+test("Delete held and a pad deletes that clip and doesn't launch it; in Note mode it is the MPC's Erase", function()
+  local env = start();
+  equal(env.routes["cc:0:" .. CC.delete].target, "script", "Session: Delete is the script's");
+  equal(light(env, CC.delete), GREY, "Delete is lit grey");
+  env.aperture.MoveToColumn(2); env.aperture.MoveToRow(1);
+  env.clips["2:1"] = true;                -- under the top-left pad
+  env.calls = {};
+  env:cc(CC.delete, 127);
+  equal(light(env, CC.delete), RED, "red while held");
+  env:note(92, 100);                      -- top-left pad
+  equal(callsText(env), "DeleteClip 2 1", "the clip under the pad, in the matrix's own coordinates");
+  env.calls = {};
+  env:note(93, 100);                      -- an empty slot
+  equal(callsText(env), "", "an empty slot: nothing deleted, nothing launched");
+  env:cc(CC.delete, 0);
+  equal(light(env, CC.delete), GREY, "grey again on release");
+  env:note(92, 100);
+  equal(callsText(env), "aperture.SelectClip 0 0; aperture.TriggerClip 0 0", "without Delete a pad launches as before");
+
+  env:press(CC.note);
+  equal(env.routes["cc:0:" .. CC.delete].target, "control", "Note mode: Delete is the MPC's");
+  equal(env.routes["cc:0:" .. CC.delete].control, "Erase", "its Erase button");
+  equal(light(env, CC.delete), GREY, "lit grey");
+  equal(env:press(CC.delete), "control", "a press goes to the MPC");
+  env:press(CC.session);
+  equal(env.routes["cc:0:" .. CC.delete].target, "script", "Session again: the script's");
+
+  env:cc(CC.delete, 127);                 -- held while the pad mode changes: the hold ends
+  env:press(CC.note); env:press(CC.session);
+  env.calls = {};
+  env:note(92, 100);
+  check(not callsText(env):find("DeleteClip", 1, true), "a hold doesn't outlast a mode change: " .. callsText(env));
+  noFailures(env);
+end);
+
+test("Repeat and User are the MPC's own buttons; Accent is dark", function()
+  local env, push2 = start();
+  -- A name the MPC knows: the CC is mapped straight to that control.
+  for cc, name in pairs({ [CC.user] = "Sixteen Level" }) do
+    equal(env.routes["cc:0:" .. cc].target, "control", name .. ": target");
+    equal(env.routes["cc:0:" .. cc].control, name, name .. ": the MPC's name");
+    equal(light(env, cc), GREY, name .. ": lit grey");
+    equal(env:press(cc), "control", name .. ": the MPC handles the press");
+  end
+  check(logged(env, "push2: buttons: User is the MPC's Sixteen Level (the MPC handles the key)"), "the journal says so");
+  -- No such name: the script holds the MPC's button while the key is down.
+  for cc, id in pairs({ [CC.repeatKey] = "noteRepeat" }) do
+    equal(env.routes["cc:0:" .. cc].target, "script", id .. ": the script's");
+    equal(light(env, cc), GREY, id .. ": lit grey");
+    env.calls = {};
+    env:cc(cc, 127);
+    equal(callsText(env), id .. ".Hold", id .. ": held on the key going down");
+    equal(light(env, cc), WHITE, id .. ": bright while held");
+    env:cc(cc, 127);
+    equal(callsText(env), id .. ".Hold", id .. ": not held twice");
+    env:cc(cc, 0);
+    equal(callsText(env), id .. ".Hold; " .. id .. ".Release", id .. ": released with the key");
+    equal(light(env, cc), GREY, id .. ": grey again");
+  end
+  check(logged(env, "push2: buttons: Repeat is the MPC's noteRepeat button (the script holds it)"), "the journal says so");
+  -- Accent is out for now: the script's, dark, and it holds nothing on the MPC.
+  equal(env.routes["cc:0:" .. CC.accent].target, "script", "Accent: the script's");
+  equal(light(env, CC.accent), OFF, "Accent: dark");
+  env.calls = {};
+  env:cc(CC.accent, 127); env:cc(CC.accent, 0);
+  equal(#env.calls, 0, "Accent does nothing: " .. callsText(env));
+  equal(light(env, CC.accent), OFF, "Accent: still dark");
+
+  env:cc(CC.repeatKey, 127);              -- still down when the Push goes away
+  push2.OnUnload();
+  equal(next(env.heldButtons), nil, "no MPC button is left held after OnUnload");
+  equal(env:countRoutes(), 0, "nothing left mapped after OnUnload");
+  for _, cc in ipairs({ CC.repeatKey, CC.accent, CC.user, CC.addDevice, CC.delete }) do
+    equal(light(env, cc), OFF, "CC " .. cc .. " dark after OnUnload");
+  end
+  noFailures(env);
+
+  -- An MPC that knows none of the names: every one of them is a held button.
+  env = start({ controls = { "Tap Tempo" } });
+  equal(env.routes["cc:0:" .. CC.user].target, "script", "User: the script's");
+  env.calls = {};
+  env:press(CC.user);
+  equal(callsText(env), "sixteenLevel.Hold; sixteenLevel.Release", "User holds the MPC's button");
+  env:press(CC.note);
+  env.calls = {};
+  env:cc(CC.delete, 127);
+  equal(callsText(env), "erase.Hold", "Note mode: Delete holds the MPC's Erase");
+  env:press(CC.session);
+  equal(env.heldButtons.erase, nil, "and lets go of it when the pad mode changes");
+  noFailures(env);
+
+  -- Neither a name nor a button: dark, and still kept away from the track.
+  env = start({ controls = { "Tap Tempo" }, without = { "controlSurface.noteRepeat" } });
+  equal(light(env, CC.repeatKey), OFF, "Repeat is dark");
+  equal(env:press(CC.repeatKey), "script", "and still goes to the script");
+  check(logged(env, "push2: buttons: Repeat stays dark: this MPC has no control and no button for it"), "the journal names it");
+  noFailures(env);
+end);
+
+test("Fixed Length: dark on an MPC that doesn't offer it; where it does, a switch that is lit while on", function()
+  local env = start();
+  equal(light(env, CC.fixedLength), OFF, "MPC OS 3.10.1 gives a script no fixed-length property: dark");
+  env.calls = {};
+  equal(env:press(CC.fixedLength), "script", "it goes to the script");
+  equal(#env.calls, 0, "and does nothing");
+  check(logged(env, "push2: buttons: without a function on this MPC: Fixed Length"), "the journal names it");
+  noFailures(env);
+
+  env = start({ fixedLength = true });
+  local fixed = env.mpc.sequencer.recorderProperties.FixedLengthRecording;
+  equal(light(env, CC.fixedLength), GREY, "off: grey");
+  env:press(CC.fixedLength);
+  equal(fixed.value, true, "on");
+  equal(light(env, CC.fixedLength), WHITE, "on: white");
+  env:press(CC.fixedLength);
+  equal(fixed.value, false, "off again");
+  fixed.value = true;                     -- switched on the MPC itself
+  equal(light(env, CC.fixedLength), WHITE, "the light follows the MPC");
+  noFailures(env);
+end);
+
+test("the Swing encoder is the MPC's swing, except on the scale page", function()
+  local env = start();
+  env.calls = {};
+  env:cc(CC.swing, 1);
+  equal(env.swing, 51, "a click up");
+  check(callsText(env):find("Push 2: swing 51%", 1, true), "shown on the MPC's screen: " .. callsText(env));
+  env:cc(CC.swing, 127); env:cc(CC.swing, 127);
+  equal(env.swing, 50, "not below 50%");
+  env.swing = 75;
+  env:cc(CC.swing, 1);
+  equal(env.swing, 75, "not above 75%");
+  env:press(CC.scale);                    -- the scale page: the encoder scrolls the scales
+  env:cc(CC.swing, 127);
+  equal(env.swing, 75, "untouched while the scale page is open");
+  env:press(CC.scale);
+
+  env = start();                          -- an MPC that counts swing as a share of 1
+  env.swing = 0.5;
+  env:cc(CC.swing, 1);
+  check(math.abs(env.swing - 0.51) < 1e-9, "a hundredth a click: " .. tostring(env.swing));
+  noFailures(env);
+end);
+
+-- Choosing a plugin and a preset; the Browser -----------------------------------------------------
+
+local function menuState(env)
+  env:tick();
+  return (env.files[STATE] or ""):match('"menu":(%b{})') or "(no menu)";
+end
+local OPEN_LIST = "RequestModeChange Main Mode; MouseDown 340 484; MouseUp 340 484; dataDial.Press";
+
+test("Add Track, Plugin: the MPC's list of plugins is worked from the Push, then the presets are a list", function()
+  local env = start();
+  env:press(CC.addTrack);
+  env.calls = {};
+  env:press(CC.upper + 2);
+  equal(callsText(env), "CreatePluginTrack; " .. OPEN_LIST,
+        "the track is made, then the PLUGIN field is touched and the data dial pressed");
+  equal(light(env, CC.addTrack), WHITE, "Add Track stays bright");
+  -- Until the MPC says its list is open, nothing is turned or pressed.
+  env.calls = {};
+  env:cc(CC.swing, 1); env:press(CC.upper + 7); env:press(CC.upper);
+  equal(callsText(env), "", "nothing is sent to a list that isn't open yet");
+  equal(menuState(env), '{"title":"Plugin","hint":"track0","items":["Type","Maker",null,null,null,null,"Close","Select"],'
+        .. '"mirror":"plugins","side":["Swing knob","or arrows"]}', "the display shows the MPC's list");
+  equal(env.mpc.engineMode.CurrentPopup.value, "New Plugin", "the MPC's list is open");
+  for col = 0, 7 do
+    equal(light(env, CC.upper + col), (col < 2 or col > 5) and GREY or OFF, "upper button " .. (col + 1));
+    equal(light(env, CC.lower + col), OFF, "lower button " .. (col + 1));
+  end
+  env:tick();
+  equal(env.timerMs, 150, "the script keeps looking at what the MPC shows");
+
+  -- The Swing encoder, the arrows and the eight encoders turn the MPC's data dial.
+  equal(env.pluginRow, 4, "the list starts at the track's plugin");
+  env.calls = {};
+  env:cc(CC.swing, 1);
+  equal(callsText(env), "dataDial.Twist 1", "a Swing click is a step down the list");
+  env:cc(CC.swing, 127); env:cc(CC.swing, 127);
+  env:press(47);                          -- the Down arrow
+  env:press(46);                          -- Up
+  equal(env.pluginRow, 3, "back two, down one, up one");
+  local volume = env.tracks[0].Volume.value;
+  env.calls = {};
+  env:cc(CC.encoder, 5);
+  equal(callsText(env), "", "an encoder without clicks takes eight steps to one");
+  env:cc(CC.encoder + 3, 3);
+  equal(callsText(env), "dataDial.Twist 1", "then it is a step");
+  env:cc(CC.encoder, 112);                -- sixteen steps back
+  equal(env.pluginRow, 2, "and two back");
+  equal(env.tracks[0].Volume.value, volume, "the encoders are not the tracks' volumes meanwhile");
+  equal(env.swing, 50, "nor is Swing the swing");
+  env.calls = {};
+  env:press(CC.upper); env:press(CC.upper + 1); env:press(CC.lower); env:press(CC.upper + 3);
+  equal(callsText(env), "fKey1.Press; fKey2.Press", "Type and Maker are the MPC's F1 and F2; nothing else is anything");
+
+  -- Select: the MPC's F5. The list closes, and the presets of the plugin are next.
+  env:cc(CC.swing, 1);
+  env.calls = {};
+  env:press(CC.upper + 7);
+  equal(callsText(env), "fKey5.Press", "Select is the MPC's F5");
+  equal(menuState(env), '{"title":"Preset","hint":"track0","items":["Previous","Next",null,null,null,null,"Plugin","Done"],'
+        .. '"side":["Swing knob","or arrows"],"list":{"rows":["","","Awakening","Melancholy Octaves","Glass"],"at":2}}',
+        "the display lists the presets around the chosen one");
+  equal(env.plugin, "Electric", "the plugin chosen is the track's");
+  env.calls = {};
+  env:cc(CC.swing, 1);
+  equal(callsText(env), "NextPluginPreset", "a Swing click is the next preset");
+  check(menuState(env):find('"rows":["","Awakening","Melancholy Octaves","Glass","Low Tide"]', 1, true), "the list moves: " .. menuState(env));
+  env:press(CC.upper + 1); env:press(47); env:cc(CC.encoder, 8);
+  equal(env.mpc.tracks.currentTrack.PluginPresetName.value, "Brass", "Next, the Down arrow and an encoder step on");
+  check(menuState(env):find('"rows":["Glass","Low Tide","Brass","",""]', 1, true), "nothing is listed past the last preset: " .. menuState(env));
+  env:press(CC.upper); env:press(46);
+  equal(env.mpc.tracks.currentTrack.PluginPresetName.value, "Glass", "Previous and the Up arrow step back");
+  -- A preset changed on the MPC itself is followed.
+  env.mpc.tracks.currentTrack.SetPluginPresetIndex(0);
+  env:tick();
+  check(menuState(env):find('"rows":["","","Awakening",', 1, true), "the list follows the MPC: " .. menuState(env));
+
+  -- Plugin: back to the list. Close leaves everything as it is.
+  env.calls = {};
+  env:press(CC.upper + 6);
+  equal(callsText(env), OPEN_LIST, "Plugin opens the MPC's list again");
+  check(menuState(env):find('"mirror":"plugins"', 1, true), "which the display shows");
+  env:cc(CC.swing, 1);
+  env.calls = {};
+  env:press(CC.upper + 6);
+  equal(callsText(env), "fKey4.Press", "Close is the MPC's F4");
+  equal(menuState(env), "(no menu)", "and the page is left");
+  equal(env.plugin, "Electric", "the plugin is the same");
+  equal(light(env, CC.addTrack), GREY, "Add Track is grey again");
+  equal(light(env, CC.upper), WHITE, "the upper row is the encoder modes again");
+  for _ = 1, 3 do env:tick(); end
+  equal(env.timerMs, nil, "nothing is left running");
+  equal(env.strayPresses, 0, "no dial turn or F key went anywhere but to the list");
+  noFailures(env);
+end);
+
+test("Add Device: the plugin and preset of the current plugin track; the MPC's Sounds on another", function()
+  local env = start();
+  equal(env.routes["cc:0:" .. CC.addDevice].target, "script", "Add Device is the script's");
+  equal(light(env, CC.addDevice), GREY, "lit grey");
+  env.calls = {};
+  env:press(CC.addDevice);
+  equal(callsText(env), OPEN_LIST, "it opens the MPC's list of plugins");
+  check(menuState(env):find('"mirror":"plugins"', 1, true), "on the display");
+  equal(light(env, CC.addDevice), WHITE, "bright meanwhile");
+  equal(light(env, CC.addTrack), GREY, "Add Track is not");
+  env.calls = {};
+  env:press(CC.addDevice);
+  equal(callsText(env), "fKey4.Press", "Add Device again closes the MPC's list");
+  equal(menuState(env), "(no menu)", "and the page");
+  equal(env.mpc.engineMode.CurrentPopup.value, "No Popup", "the MPC's list is closed");
+
+  -- Shift: the presets straight away.
+  env.calls = {};
+  env:cc(CC.shift, 127); env:press(CC.addDevice); env:cc(CC.shift, 0);
+  equal(callsText(env), "", "nothing is touched on the MPC");
+  check(menuState(env):find('"title":"Preset"', 1, true), "the presets are listed: " .. menuState(env));
+  env:press(CC.upper + 7);
+  equal(menuState(env), "(no menu)", "Done leaves");
+  equal(light(env, CC.addDevice), GREY, "grey again");
+
+  -- The list selected or closed on the MPC's own screen is followed too.
+  env:press(CC.addDevice);
+  env:tick();
+  env.mpc.engineMode.CurrentPopup.value = "No Popup";
+  check(menuState(env):find('"title":"Preset"', 1, true), "closed on the MPC: on to the presets");
+  -- Another track that isn't a plugin track: the page closes.
+  env.mpc.tracks.currentTrack.Type.value = "Audio";
+  env:tick();
+  equal(menuState(env), "(no menu)", "no presets without a plugin track");
+  env.calls = {};
+  env:press(CC.addDevice);
+  equal(callsText(env), "sounds.Press", "on any other track it is the MPC's Sounds button");
+  equal(env.strayPresses, 0, "no dial turn or F key went anywhere but to the list");
+  noFailures(env);
+end);
+
+test("the list of plugins: nothing is pressed unless the MPC shows it", function()
+  -- Scale (or anything else that takes the page) closes the MPC's list as well.
+  local env = start();
+  env:press(CC.addDevice);
+  env:tick();
+  env.calls = {};
+  env:press(CC.scale);
+  equal(callsText(env):match("fKey4.Press"), "fKey4.Press", "leaving the page closes the MPC's list: " .. callsText(env));
+  env:tick();
+  check((env.files[STATE] or ""):find('"page":"scale"', 1, true), "the scale page is open");
+  env:press(CC.scale);
+
+  -- A window is already open on the MPC: nothing is touched, the presets are offered.
+  env.mpc.engineMode.CurrentPopup.value = "Insert Effect Parameter Edit";
+  env.calls = {};
+  env:press(CC.addDevice);
+  check(callsText(env):find("close the window on the MPC first", 1, true), "said on the MPC's screen: " .. callsText(env));
+  check(not callsText(env):find("Mouse", 1, true) and not callsText(env):find("dataDial", 1, true), "nothing is touched: " .. callsText(env));
+  check(menuState(env):find('"title":"Preset"', 1, true), "the presets are listed");
+  env:press(CC.upper + 7);
+  env.mpc.engineMode.CurrentPopup.value = "No Popup";
+  equal(env.strayPresses, 0, "no stray presses");
+  noFailures(env);
+
+  -- The MPC doesn't open its list: nothing more is sent, and after a while the presets are shown.
+  env = start({ pluginList = false });
+  env:press(CC.addDevice);
+  env.calls = {};
+  for _ = 1, 10 do env:tick(); env:cc(CC.swing, 1); env:press(CC.upper + 7); env:press(CC.upper + 6); end
+  equal(callsText(env), "", "nothing is turned or pressed meanwhile");
+  check(menuState(env):find([=["side":["opening the","MPC's list"]]=], 1, true), "the display says it is waiting: " .. menuState(env));
+  for _ = 1, 30 do env:tick(); end
+  check(menuState(env):find('"title":"Preset"', 1, true), "then the presets: " .. menuState(env));
+  check(logged(env, "push2: buttons: the list of plugins: the MPC didn't open it (it shows No Popup)"), "the journal says so");
+  equal(env.strayPresses, 0, "no stray presses");
+  noFailures(env);
+
+  -- An MPC that can't be touched from a script: the presets only, and no way back to a list.
+  env = start({ without = { "tui" } });
+  env:press(CC.addTrack);
+  env.calls = {};
+  env:press(CC.upper + 2);
+  equal(callsText(env), "CreatePluginTrack", "the track is made and nothing else is tried");
+  check(menuState(env):find('"items":["Previous","Next",null,null,null,null,null,"Done"]', 1, true), "presets, without Plugin: " .. menuState(env));
+  noFailures(env);
+end);
+
+test("Browse: the MPC's Browser is worked from the Push, with its files on the display", function()
+  local env = start();
+  local BROWSER = '{"title":"Browser","hint":"","items":["Folder up","Play",null,null,null,null,"Close","Open / Load"],'
+               .. '"mirror":"files","side":["Swing knob","or arrows"]}';
+  env.calls = {};
+  env:press(CC.browse);
+  equal(callsText(env), "RequestModeChange Browser", "Browse shows the MPC's Browser");
+  equal(menuState(env), BROWSER, "and the display shows its list of files");
+  equal(light(env, CC.browse), WHITE, "Browse is bright");
+  for col = 0, 7 do
+    equal(light(env, CC.upper + col), (col < 2 or col > 5) and GREY or OFF, "upper button " .. (col + 1));
+    equal(light(env, CC.lower + col), OFF, "lower button " .. (col + 1));
+  end
+  -- The Swing encoder, Up / Down and the eight encoders turn the MPC's data dial.
+  env.calls = {};
+  env:cc(CC.swing, 1); env:press(47); env:press(46); env:cc(CC.encoder + 2, 16);
+  equal(callsText(env), "dataDial.Twist 1; dataDial.Twist 1; dataDial.Twist -1; dataDial.Twist 2", "the list is stepped through");
+  equal(env.fileRow, 3, "on the MPC");
+  env.calls = {};
+  env:press(CC.upper); env:press(CC.left); env:press(CC.upper + 1); env:press(CC.upper + 7); env:press(CC.upper + 4); env:press(CC.lower);
+  equal(callsText(env), "cursorLeft.Press; cursorLeft.Press; fKey2.Press; fKey6.Press",
+        "Folder up and the Left arrow, Play, and Open / Load are the MPC's cursor left, F2 and F6");
+  check(menuState(env) == BROWSER, "the page stays open through all of that");
+  -- A window over the Browser (the MPC asks something): nothing is pressed until it is gone.
+  env.mpc.engineMode.CurrentPopup.value = "Load Project";
+  env.calls = {};
+  env:cc(CC.swing, 1); env:press(CC.upper + 7); env:press(CC.upper); env:press(CC.left);
+  equal(callsText(env), "", "nothing is pressed under a window");
+  env.mpc.engineMode.CurrentPopup.value = "No Popup";
+
+  -- Close and Browse again leave, and the MPC goes back to the screen it showed before.
+  env.calls = {};
+  env:press(CC.upper + 6);
+  equal(callsText(env), "RequestModeChange Main Mode", "Close: the MPC shows what it did before");
+  equal(menuState(env), "(no menu)", "and the page is left");
+  equal(light(env, CC.browse), GREY, "Browse is grey");
+  env:press(CC.mix); env:press(CC.browse);
+  env.calls = {};
+  env:press(CC.browse);
+  equal(callsText(env), "RequestModeChange Track Mixer", "Browse again: back to the mixer");
+  equal(menuState(env), "(no menu)", "the page is left");
+  -- The MPC shows another screen by itself: the page goes too.
+  env:press(CC.browse);
+  check(menuState(env) == BROWSER, "open again");
+  env.calls = {};
+  env:press(CC.masterKey);
+  equal(menuState(env), "(no menu)", "another screen on the MPC closes the page");
+  env:press(47);
+  check(not callsText(env):find("Twist", 1, true), "and the arrows are the window's again: " .. callsText(env));
+  -- The Browser was already showing: Close leaves the MPC there.
+  env.mpc.engineMode.CurrentMode.value = "Browser";
+  env:press(CC.browse);
+  check(menuState(env) == BROWSER, "the page opens on a Browser that is already there");
+  env.calls = {};
+  env:press(CC.upper + 6);
+  equal(callsText(env), "", "Close asks the MPC for nothing");
+  -- Scale takes the page; the MPC's Browser stays.
+  env:press(CC.browse); env:press(CC.scale);
+  equal(env.mpc.engineMode.CurrentMode.value, "Browser", "Scale leaves the MPC's screen alone");
+  env:press(CC.scale);
+  for _ = 1, 3 do env:tick(); end
+  equal(env.timerMs, nil, "nothing is left running");
+  equal(env.strayPresses, 0, "no dial turn or key went anywhere but to the Browser");
+  noFailures(env);
+
+  -- An MPC whose dial a script can't turn: Browse shows the Browser, as before, and no page.
+  env = start({ without = { "controlSurface.dataDial" } });
+  env.calls = {};
+  env:press(CC.browse);
+  equal(callsText(env), "RequestModeChange Browser", "the MPC's Browser is shown");
+  equal(menuState(env), "(no menu)", "without a page on the Push");
+  noFailures(env);
+end);
+
+test("keys with the helper's keyboard: the pads stay with the script, and the helper is told the notes", function()
+  local env, push2 = start();
+  local OCTAVE_UP = 55;
+  local function padLight(note) local _, colour = env:lastSent("note", note); return colour; end
+  env.keyboard = env.now;               -- the helper wrote the time just now
+  env:press(CC.note);                   -- a Plugin track: keys
+  equal(env:countRoutes("virtualPad"), 0, "no pad goes to the MPC's virtual pads");
+  for note = 36, 99 do equal(env.routes["note:0:" .. note].target, "script", "pad " .. note .. " stays with the script"); end
+  check(logged(env, "push2: keys: played by the helper's keyboard (Push 2 Keys)"), "the journal says who plays");
+  equal(padLight(36), WHITE, "the lights are the layout's as ever: C is bright");
+  equal(padLight(37), OFF, "C# is dark");
+  env:tick();
+  has(env.files[STATE], '"pads":"keys"', "the state");
+  has(env.files[STATE], '"play":{"notes":[36,37,38,39,40,41,42,43,41,42,43,44,45,46,47,48,46,', "the note of each pad, from the bottom left");
+  has(env.files[STATE], ',78]}', "up to the top right");
+  check(not env.files[STATE]:find('"full"', 1, true), "no key is named for full velocity");
+
+  env.calls = {};
+  env:note(36, 100);
+  equal(#env.calls, 0, "a pad does nothing on the MPC: the helper plays it");
+
+  env:press(OCTAVE_UP);
+  env:tick();
+  equal(env:countRoutes("virtualPad"), 0, "an octave up: still no virtual pads");
+  has(env.files[STATE], '"play":{"notes":[48,49,50,', "the helper is told the new notes");
+  env:press(CC.scale);
+  env:press(CC.upper + 6);              -- layout: chromatic -> piano
+  env:press(CC.upper + 6);              -- -> in key
+  env:press(CC.scale);
+  env:tick();
+  has(env.files[STATE], '"play":{"notes":[48,50,52,53,55,57,59,60,53,', "in key: the scale's notes, rows a fourth apart");
+
+  env:press(CC.session);
+  env:tick();
+  check(not env.files[STATE]:find('"play"', 1, true), "Session: the helper is told to play nothing");
+  equal(env.routes["note:0:36"].target, "script", "and the pads are the script's, for clips");
+  env:press(CC.note);
+  env:tick();
+  has(env.files[STATE], '"play":{"notes":[48,50,', "Note again: the keyboard again");
+
+  push2.OnUnload();
+  equal(env.files[STATE], '{"v":1,"alive":false}', "unload: nothing to play");
+  noFailures(env);
+end);
+
+test("keys without the helper's keyboard, or when it stops: the MPC's virtual pads", function()
+  -- A time written long ago is a helper that has stopped.
+  local env, push2 = start();
+  env.keyboard = env.now - 60000;
+  env:press(CC.note);
+  equal(env:countRoutes("virtualPad"), 64, "a stale file: the MPC's virtual pads");
+  check(logged(env, "push2: keys: played through the MPC's pads, because the helper's keyboard isn't there"), "the journal says so");
+  env:tick();
+  check(not env.files[STATE]:find('"play"', 1, true), "and the helper is given nothing to play");
+  -- The clock is 32 bits wide and goes round: a time just before that still counts as now.
+  env = start();
+  env.now = 500;
+  env.keyboard = 0xFFFFFFFF - 1000;
+  env:press(CC.note);
+  equal(env:countRoutes("virtualPad"), 0, "across the clock's wrap: the keyboard");
+  -- A file that is not a number.
+  env = start();
+  env.keyboard = '"soon"';
+  env:press(CC.note);
+  equal(env:countRoutes("virtualPad"), 64, "a file without a time: the virtual pads");
+
+  -- The helper stops while the keys are being played: a pad press notices, a few seconds on.
+  env, push2 = start();
+  env.keyboard = env.now;
+  env:press(CC.note);
+  equal(env:countRoutes("virtualPad"), 0, "the keyboard plays");
+  env.now = env.now + 2000;
+  env:note(40, 100);
+  equal(env:countRoutes("virtualPad"), 0, "two seconds on nothing is looked up again");
+  env.now = env.now + 8000;             -- the helper wrote nothing in that time
+  env:note(40, 100);
+  equal(env:countRoutes("virtualPad"), 64, "ten seconds on, at a pad press: the MPC's virtual pads take over");
+  equal(env.routes["note:0:36"].pad, 0, "with the same notes");
+  env:tick();
+  check(not env.files[STATE]:find('"play"', 1, true), "and the helper is told to play nothing");
+  -- Back again at the next change of the keys.
+  env.keyboard = env.now;
+  env:press(55);                        -- Octave up
+  equal(env:countRoutes("virtualPad"), 0, "the keyboard is there again at the next change: it plays");
+  push2.OnUnload();
+  equal(env:countRoutes(), 0, "nothing left mapped after OnUnload");
+  noFailures(env);
+end);
+
+test("an MPC without these functions: the keys are dark and do nothing, nothing is raised", function()
+  local env = start({ without = { "engineMode", "clipMatrix.CreateClip", "clipMatrix.CopyClip", "clipMatrix.DeleteClip",
+                                  "clipMatrix.CreateDrumTrack", "clipMatrix.CreateKeygroupTrack",
+                                  "clipMatrix.CreatePluginTrack", "clipMatrix.CreateMidiTrack",
+                                  "clipMatrix.CreateAudioTrack", "clipMatrix.CreateCVTrack",
+                                  "sequencer.recorderProperties",
+                                  "sequencer.quantiser.SetSwing" } });
+  env.calls = {};
+  for _, cc in ipairs({ CC.browse, CC.mix, CC.clip, CC.device, CC.masterKey, CC.addTrack, CC.new, CC.duplicate,
+                        CC.fixedLength, CC.delete }) do
+    equal(light(env, cc), OFF, "CC " .. cc .. " is dark");
+    equal(env:press(cc), "script", "CC " .. cc .. " still goes to the script");
+  end
+  env:cc(CC.swing, 1);
+  equal(callsText(env), "", "nothing was called");
+  env:cc(CC.delete, 127); env:note(92, 100); env:cc(CC.delete, 0);
+  equal(callsText(env), "aperture.SelectClip 0 0; aperture.TriggerClip 0 0", "Delete can't delete: the pad launches");
+  check(logged(env, "push2: buttons: without a function on this MPC: Browse, Mix, Clip, Device, Master, Add Track, "
+                    .. "New, Duplicate, Fixed Length, Delete, the Swing encoder"), "the journal lists them: " .. table.concat(env.logs, " | "));
+  noFailures(env);
+end);
+
+test("the probe's console: a probe.lua beside the script is run once for each new id", function()
+  local env = start();
+  for _ = 1, 5 do env:tick(); end
+  equal(env.timerMs, nil, "without the file no timer is left running");
+  check(not logged(env, "console"), "and nothing says console");
+
+  env = start({ probe = 'return 1, function() return "mode " .. mpc.engineMode.CurrentMode.value end' });
+  check(logged(env, "push2: probe: console on"), "said at plug-in");
+  for _ = 1, 5 do env:tick(); end
+  equal(env.timerMs, 1000, "the timer runs once a second");
+  check(logged(env, "push2: probe: #1 -> mode Main Mode"), "the function's result is logged: " .. env.logs[#env.logs]);
+  local lines = #env.logs;
+  env:tick(); env:tick();
+  equal(#env.logs, lines, "the same id is not run again");
+  env.probe = 'return 2, function() error("no such thing") end';
+  env:tick();
+  check(env.logs[#env.logs]:find("push2: probe: #2 %-> raises: .*no such thing"), "an error is logged, not raised: " .. env.logs[#env.logs]);
+  env.probe = 'this is not Lua';
+  env:tick();
+  env.probe = 'return 3, function() return { a = 1 } end';
+  env:tick();
+  check(logged(env, "push2: probe: #3 -> table { a=1 }"), "a table is listed: " .. env.logs[#env.logs]);
+  env:press(CC.scale);                    -- the display's own use of the timer still works
+  equal(env.timerMs, 40, "a display change is written at its usual pace");
+  env:tick();
+  equal(env.timerMs, 1000, "and the slow tick carries on");
+  env.device.OnUnload();
+  equal(env.timerMs, nil, "no timer after OnUnload");
+  noFailures(env);
 end);
 
 suite.finish();

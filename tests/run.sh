@@ -17,13 +17,18 @@
 #   - a device's helper program for the MPC, if it has one, is built from its current sources.
 #
 # Needs lua and luac. The MPC runs Lua 5.4, so lua5.4 / luac5.4 are used when installed
-# (macOS: brew install lua@5.4); otherwise whatever "lua" is.
+# (macOS: brew install lua@5.4); otherwise whatever "lua" is, with a warning: on 2026-12-10 a
+# script that Lua 5.5 accepted was refused by the MPC for having too many local variables.
 set -uo pipefail   # pipefail: a failing check piped through sed still counts as failed
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 pick() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 && { echo "$c"; return; }; done; return 1; }
+# Homebrew doesn't put lua@5.4 on the PATH: look in its own folder too.
+for keg in /opt/homebrew/opt/lua@5.4/bin /usr/local/opt/lua@5.4/bin; do
+  [ -x "$keg/lua5.4" ] && PATH="$PATH:$keg"
+done
 LUA=$(pick lua5.4 lua-5.4 lua) || { echo "error: lua not found" >&2; exit 1; }
 LUAC=$(pick luac5.4 luac-5.4 luac) || { echo "error: luac not found" >&2; exit 1; }
 sha256() {
@@ -38,6 +43,12 @@ if [ $# -gt 0 ]; then IDS="$*"; else
 fi
 
 echo "lua: $("$LUA" -v 2>&1 | awk '{print $1, $2}')"
+case "$("$LUAC" -v 2>&1)" in
+  "Lua 5.4"*) ;;
+  *) echo "WARNING: this is not Lua 5.4, which the MPC runs. Another version can accept a script the MPC"
+     echo "         refuses (Lua 5.5 allows a function more local variables). Install Lua 5.4:"
+     echo "         macOS: brew install lua@5.4" ;;
+esac
 failed=0
 for id in $IDS; do
   dir="controllers/$id"
