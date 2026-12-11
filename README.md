@@ -1,4 +1,4 @@
-# APC-Control
+# MPC-Control
 
 Use other makers' controllers as hands-on control surfaces for a standalone **Akai MPC**
 — no computer needed once they're installed. Each controller is a separate script, and
